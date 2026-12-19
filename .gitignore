@@ -1,0 +1,16 @@
+# 本地浏览器测试临时目录
+tests/chrome-profile-*/
+
+# 测试输出
+tests/*-dom.html
+tests/*.log
+tests/debug-*
+tests/icon_audit.py
+tests/extract_*.py
+tests/virtual-time-test.html
+
+# 系统与依赖目录
+.DS_Store
+Thumbs.db
+node_modules/
+.venv/
