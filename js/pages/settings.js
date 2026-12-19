@@ -86,8 +86,9 @@
   /* ---------- 角色 ---------- */
   function openRoleForm(existing) {
     const isAdmin = existing && existing.modules.indexOf('*') >= 0;
-    const moduleOptions = (XF.MODULES || []).map((m) => ({ value: m.id, label: m.name }));
-    const displayModules = existing ? (isAdmin ? (XF.MODULES || []).map((m) => m.id) : existing.modules) : [];
+    const roleModules = (XF.MODULES || []).filter((m) => !m.personal);
+    const moduleOptions = roleModules.map((m) => ({ value: m.id, label: m.name }));
+    const displayModules = existing ? (isAdmin ? roleModules.map((m) => m.id) : existing.modules) : [];
     const fields = [
       { name: 'name', label: '角色名称', type: 'text', required: true, span: 'full' },
       { name: 'desc', label: '角色说明', type: 'text', span: 'full' },
@@ -95,6 +96,7 @@
     ];
     ui.openForm({
       title: existing ? '编辑角色' : '新增角色', size: 'lg', fields,
+      extraHtml: '<div class="report-note">「考勤」按岗位规则自动开放：需考勤岗位的员工可查看本人记录；负责考勤管理的岗位可维护全员考勤。该入口不在角色模块中配置。</div>',
       values: existing ? { name: existing.name, desc: existing.desc || '', modules: displayModules } : { name: '', desc: '', modules: [] },
       onSubmit(v) {
         if (!String(v.name || '').trim()) throw new Error('请输入角色名称');
@@ -205,16 +207,16 @@
           ui.card({ title: '账套说明', body: '<div class="info-list"><div><b>会计准则</b><span>内置标准会计科目、凭证、账簿与三大报表。</span></div><div><b>业务范围</b><span>销售、采购、库存、生产、财务、人事、协同办公。</span></div><div><b>数据存储</b><span>数据保存在当前浏览器 localStorage 中；可在「数据备份」中导出 JSON 备份。</span></div><div><b>权限模型</b><span>按角色控制模块访问，可在「角色权限」中自定义。</span></div></div>' }) +
           '</div>';
       } else if (state.tab === 'users') {
-        const rows = Store.meta.users.map((u) => ({ u, attrs: searchAttrs([u.name, u.account, roleLabel(u.roleId), u.dept, u.status], u.status) }));
+        const rows = Store.meta.users.map((u) => ({ u, emp: Store.employeeForUser(u), attrs: searchAttrs([u.name, u.account, roleLabel(u.roleId), u.dept, u.status, u.lastLoginAt || '', (Store.employeeForUser(u) || {}).name || ''], u.status) }));
         const columns = [
-          { label: '姓名 / 账号', render: (x) => '<div class="cell-main">' + util.esc(x.u.name) + (me && x.u.id === me.id ? ' <span class="tag tag-brand">当前</span>' : '') + '</div><div class="cell-sub">' + util.esc(x.u.account) + '</div>' },
+          { label: '姓名 / 账号', render: (x) => '<div class="cell-main">' + util.esc(x.u.name) + (x.emp ? ' <span class="tag tag-blue">员工</span>' : '') + (me && x.u.id === me.id ? ' <span class="tag tag-brand">当前</span>' : '') + '</div><div class="cell-sub">' + util.esc(x.u.account) + '</div>' },
           { label: '角色', render: (x) => util.esc(roleLabel(x.u.roleId)) },
           { label: '部门', render: (x) => util.esc(x.u.dept || '—') },
-          { label: '状态', render: (x) => ui.badge(x.u.status) },
+          { label: '状态 / 最近登录', render: (x) => '<div>' + ui.badge(x.u.status) + '</div><div class="cell-sub">' + (x.u.lastLoginAt ? '最近登录 ' + util.esc(String(x.u.lastLoginAt).slice(0, 16)) : '尚未登录') + '</div>' },
           { label: '创建时间', render: (x) => util.esc(String(x.u.createdAt || '').slice(0, 16)) },
           { label: '操作', align: 'actions', render: (x) => '<div class="row-actions">' + ui.actionBtn('编辑', 'edit-user', { id: x.u.id }, { icon: 'edit', iconOnly: true }) + ui.actionBtn('重置密码', 'reset-password', { id: x.u.id }, { icon: 'lock', iconOnly: true }) + ui.actionBtn('删除', 'delete-user', { id: x.u.id }, { icon: 'trash', iconOnly: true, danger: true }) + '</div>' }
         ];
-        content = ui.card({ body: ui.toolbar(ui.filterInput('settings-users-table', '搜索姓名、账号、部门…') + ui.filterSelect('settings-users-table', ['启用', '停用'], '全部状态') + '<span class="spacer"></span><button class="btn" data-act="export-users">' + ui.icon('download') + '导出</button>') + ui.table({ id: 'settings-users-table', columns, rows, rowAttrs: (x) => x.attrs, empty: '暂无用户' }) });
+        content = ui.card({ body: ui.toolbar(ui.filterInput('settings-users-table', '搜索姓名、账号、部门、员工…') + ui.filterSelect('settings-users-table', ['启用', '停用'], '全部状态') + '<span class="spacer"></span><button class="btn" data-act="export-users">' + ui.icon('download') + '导出</button>') + ui.table({ id: 'settings-users-table', columns, rows, rowAttrs: (x) => x.attrs, empty: '暂无用户' }) });
       } else if (state.tab === 'roles') {
         const rows = Store.meta.roles.map((r) => ({ r, attrs: searchAttrs([r.name, r.desc], '') }));
         const columns = [
@@ -266,8 +268,10 @@
           const u = findUser(ds.id); if (!u) return;
           if (me && u.id === me.id) throw new Error('不能删除当前登录用户');
           if (u.account === 'admin') throw new Error('系统默认管理员账号不可删除');
-          const ok = await ui.confirm({ title: '删除用户', message: '确定删除用户 <b>' + util.esc(u.name) + '</b>（' + util.esc(u.account) + '）吗？', confirmText: '删除', danger: true });
+          const ok = await ui.confirm({ title: '删除用户', message: '确定删除用户 <b>' + util.esc(u.name) + '</b>（' + util.esc(u.account) + '）吗？' + (u.employeeId ? '<br><span class="text-red">该账号关联员工档案，删除后员工将无法登录。</span>' : ''), confirmText: '删除', danger: true });
           if (!ok) return;
+          const emp = Store.employeeForUser(u);
+          if (emp) emp.userId = '';
           Store.meta.users = Store.meta.users.filter((x) => x.id !== u.id); Store.log('删除用户', u.name + ' · ' + u.account); Store.save(); ui.toast('用户已删除', 'success'); refresh(true);
         }),
         'new-role': () => openRoleForm(null),
@@ -292,7 +296,7 @@
         'export-backup': exportBackup,
         'import-backup': importBackup,
         'reset-demo': resetDemo,
-        'export-users': () => ui.exportCSV('用户', ['姓名', '账号', '角色', '部门', '状态', '创建时间'], Store.meta.users.map((u) => [u.name, u.account, roleLabel(u.roleId), u.dept, u.status, u.createdAt])),
+        'export-users': () => ui.exportCSV('用户', ['姓名', '账号', '角色', '部门', '状态', '最近登录', '创建时间'], Store.meta.users.map((u) => [u.name, u.account, roleLabel(u.roleId), u.dept, u.status, u.lastLoginAt || '', u.createdAt])),
         'export-roles': () => ui.exportCSV('角色', ['角色名称', '说明', '模块权限', '用户数'], Store.meta.roles.map((r) => [r.name, r.desc, r.modules.indexOf('*') >= 0 ? '全部模块' : r.modules.map((m) => moduleNames[m] || m).join('、'), Store.meta.users.filter((u) => u.roleId === r.id).length])),
         'export-companies': () => ui.exportCSV('账套', ['公司名称', '账套ID', '创建时间', '数据概况'], Store.meta.companies.map((c) => [c.name, c.id, c.createdAt, companyCounts(c.id)])),
         'export-logs': () => ui.exportCSV('操作日志', ['时间', '操作人', '操作', '详情'], Store.data.logs.map((l) => [l.time, l.user, l.action, l.detail]))

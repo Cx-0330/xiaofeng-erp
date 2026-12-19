@@ -28,6 +28,155 @@
     { code: '6603', name: '财务费用', type: '费用' }
   ];
 
+  const EMPLOYEE_ROLE = { id: 'r_employee', name: '普通员工', desc: '工作台、协同办公基础权限', modules: ['dashboard', 'oa'], builtin: true };
+
+  /* ---------------- 组织架构：部门、岗位 ---------------- */
+  // 部门层级：治理层 / 经营层 / 职能部门
+  const DEPARTMENT_LEVELS = ['治理层', '经营层', '职能部门'];
+  // 岗位职级：用于员工分级和岗位管理
+  const POSITION_LEVELS = ['治理层', '经营层', '部门负责人', '主管', '基层管理', '执行层', '操作层'];
+
+  /* ---------------- 工作台画像：模板与数据范围 ---------------- */
+  const DASHBOARD_TEMPLATES = [
+    { id: 'executive', name: '经营总览' },
+    { id: 'sales', name: '销售' },
+    { id: 'purchase', name: '采购' },
+    { id: 'warehouse', name: '仓储物流' },
+    { id: 'production', name: '生产/技术' },
+    { id: 'quality', name: '质量/EHS' },
+    { id: 'finance', name: '财务' },
+    { id: 'hr', name: '人事行政' },
+    { id: 'employee', name: '员工个人' }
+  ];
+  const DASHBOARD_SCOPES = [
+    { id: 'company', name: '全公司' },
+    { id: 'department', name: '本部门' },
+    { id: 'self', name: '本人' }
+  ];
+  const DASHBOARD_TEMPLATE_IDS = DASHBOARD_TEMPLATES.map((x) => x.id);
+  const DASHBOARD_SCOPE_IDS = DASHBOARD_SCOPES.map((x) => x.id);
+  const DEPT_DASHBOARD_DEFAULTS = {
+    dept_gov: { template: 'executive', scope: 'company' },
+    dept_exec: { template: 'executive', scope: 'company' },
+    dept_prod: { template: 'production', scope: 'department' },
+    dept_tech: { template: 'production', scope: 'department' },
+    dept_qa: { template: 'quality', scope: 'department' },
+    dept_purchase: { template: 'purchase', scope: 'department' },
+    dept_wh: { template: 'warehouse', scope: 'department' },
+    dept_sales: { template: 'sales', scope: 'department' },
+    dept_fin: { template: 'finance', scope: 'company' },
+    dept_hr: { template: 'hr', scope: 'company' },
+    dept_ehs: { template: 'quality', scope: 'department' }
+  };
+  const POSITION_DASHBOARD_OVERRIDES = {
+    pos_purchase_manager: { template: 'purchase', scope: 'company' },
+    pos_wh_supervisor: { template: 'warehouse', scope: 'company' }
+  };
+  const ROLE_DASHBOARD_DEFAULTS = {
+    r_admin: { template: 'executive', scope: 'company' },
+    r_sales: { template: 'sales', scope: 'self' },
+    r_warehouse: { template: 'warehouse', scope: 'self' },
+    r_finance: { template: 'finance', scope: 'company' },
+    r_hr: { template: 'hr', scope: 'company' },
+    r_employee: { template: 'employee', scope: 'self' }
+  };
+  function dashboardOptionName(options, id) {
+    const hit = (options || []).find((x) => x.id === id);
+    return hit ? hit.name : '';
+  }
+  function defaultDashboardForPosition(pos, dept) {
+    const override = pos && pos.id ? POSITION_DASHBOARD_OVERRIDES[pos.id] : null;
+    if (override) return { template: override.template, scope: override.scope };
+    const base = (dept && DEPT_DASHBOARD_DEFAULTS[dept.id]) || { template: 'employee', scope: 'self' };
+    let template = base.template;
+    let scope = base.scope;
+    if (pos) {
+      if (pos.level === '操作层') { template = 'employee'; scope = 'self'; }
+      else if (template === 'employee') { scope = 'self'; }
+      else if (dept && (dept.id === 'dept_fin' || dept.id === 'dept_hr')) scope = 'company';
+      else if (template === 'sales' && !pos.isManager) scope = 'self';
+    }
+    return { template, scope };
+  }
+
+  const DEFAULT_DEPARTMENTS = [
+    { id: 'dept_gov', name: '治理层', level: '治理层', order: 1, note: '股东会、执行董事、监事等治理机构' },
+    { id: 'dept_exec', name: '经营层', level: '经营层', order: 2, note: '总经理、生产副总、财务负责人、质量负责人' },
+    { id: 'dept_prod', name: '生产部', level: '职能部门', order: 3, note: '厂长/生产经理、车间主任、班组长、操作工' },
+    { id: 'dept_tech', name: '技术/工艺部', level: '职能部门', order: 4, note: '工艺工程师、技术员、设备管理员' },
+    { id: 'dept_qa', name: '质量部', level: '职能部门', order: 5, note: '质量主管、质检员、QA/QC' },
+    { id: 'dept_purchase', name: '采购部', level: '职能部门', order: 6, note: '采购经理、采购员' },
+    { id: 'dept_wh', name: '仓储物流部', level: '职能部门', order: 7, note: '仓储主管、仓管员、计划员/PMC、司机' },
+    { id: 'dept_sales', name: '销售部', level: '职能部门', order: 8, note: '销售经理、销售员、客服/跟单' },
+    { id: 'dept_fin', name: '财务部', level: '职能部门', order: 9, note: '财务负责人、会计、出纳' },
+    { id: 'dept_hr', name: '行政人事部', level: '职能部门', order: 10, note: '行政人事主管、人事专员、行政专员' },
+    { id: 'dept_ehs', name: '安全环保部', level: '职能部门', order: 11, note: '安全员/EHS专员（可兼职）' }
+  ];
+
+  const DEFAULT_POSITIONS = [
+    { id: 'pos_gov_director', name: '执行董事/董事长', departmentId: 'dept_gov', level: '治理层', isManager: true, order: 1 },
+    { id: 'pos_gov_supervisor', name: '监事', departmentId: 'dept_gov', level: '治理层', isManager: true, order: 2 },
+    { id: 'pos_exec_gm', name: '总经理（厂长）', departmentId: 'dept_exec', level: '经营层', isManager: true, order: 1 },
+    { id: 'pos_exec_prod_vp', name: '生产副总/生产经理', departmentId: 'dept_exec', level: '经营层', isManager: true, order: 2 },
+    { id: 'pos_exec_cfo', name: '财务负责人', departmentId: 'dept_exec', level: '经营层', isManager: true, order: 3 },
+    { id: 'pos_exec_qm', name: '质量负责人', departmentId: 'dept_exec', level: '经营层', isManager: true, order: 4 },
+    { id: 'pos_prod_manager', name: '厂长/生产经理', departmentId: 'dept_prod', level: '部门负责人', isManager: true, order: 1 },
+    { id: 'pos_prod_workshop', name: '车间主任', departmentId: 'dept_prod', level: '主管', isManager: true, order: 2 },
+    { id: 'pos_prod_team', name: '班组长', departmentId: 'dept_prod', level: '基层管理', isManager: true, order: 3 },
+    { id: 'pos_prod_operator', name: '操作工', departmentId: 'dept_prod', level: '操作层', isManager: false, order: 4 },
+    { id: 'pos_tech_process', name: '工艺工程师', departmentId: 'dept_tech', level: '执行层', isManager: false, order: 1 },
+    { id: 'pos_tech_technician', name: '技术员', departmentId: 'dept_tech', level: '执行层', isManager: false, order: 2 },
+    { id: 'pos_tech_equipment', name: '设备管理员', departmentId: 'dept_tech', level: '执行层', isManager: false, order: 3 },
+    { id: 'pos_qa_supervisor', name: '质量主管', departmentId: 'dept_qa', level: '主管', isManager: true, order: 1 },
+    { id: 'pos_qa_inspector', name: '质检员', departmentId: 'dept_qa', level: '执行层', isManager: false, order: 2 },
+    { id: 'pos_qa_qaqc', name: 'QA/QC', departmentId: 'dept_qa', level: '执行层', isManager: false, order: 3 },
+    { id: 'pos_purchase_manager', name: '采购经理', departmentId: 'dept_purchase', level: '部门负责人', isManager: true, order: 1 },
+    { id: 'pos_purchase_buyer', name: '采购员', departmentId: 'dept_purchase', level: '执行层', isManager: false, order: 2 },
+    { id: 'pos_wh_supervisor', name: '仓储主管', departmentId: 'dept_wh', level: '主管', isManager: true, order: 1 },
+    { id: 'pos_wh_keeper', name: '仓管员', departmentId: 'dept_wh', level: '执行层', isManager: false, order: 2 },
+    { id: 'pos_wh_planner', name: '计划员/PMC', departmentId: 'dept_wh', level: '执行层', isManager: false, order: 3 },
+    { id: 'pos_wh_driver', name: '司机', departmentId: 'dept_wh', level: '操作层', isManager: false, order: 4 },
+    { id: 'pos_sales_manager', name: '销售经理', departmentId: 'dept_sales', level: '部门负责人', isManager: true, order: 1 },
+    { id: 'pos_sales_rep', name: '销售员', departmentId: 'dept_sales', level: '执行层', isManager: false, order: 2 },
+    { id: 'pos_sales_cs', name: '客服/跟单', departmentId: 'dept_sales', level: '执行层', isManager: false, order: 3 },
+    { id: 'pos_fin_head', name: '财务负责人', departmentId: 'dept_fin', level: '部门负责人', isManager: true, order: 1 },
+    { id: 'pos_fin_accountant', name: '会计', departmentId: 'dept_fin', level: '执行层', isManager: false, order: 2 },
+    { id: 'pos_fin_cashier', name: '出纳', departmentId: 'dept_fin', level: '执行层', isManager: false, order: 3 },
+    { id: 'pos_hr_manager', name: '行政人事主管', departmentId: 'dept_hr', level: '主管', isManager: true, order: 1 },
+    { id: 'pos_hr_specialist', name: '人事专员', departmentId: 'dept_hr', level: '执行层', isManager: false, order: 2 },
+    { id: 'pos_hr_admin', name: '行政专员', departmentId: 'dept_hr', level: '执行层', isManager: false, order: 3 },
+    { id: 'pos_ehs_officer', name: '安全员/EHS专员', departmentId: 'dept_ehs', level: '执行层', isManager: false, order: 1 }
+  ];
+
+  // 默认考勤规则：治理层（执行董事/监事）免考勤，其余岗位需考勤；
+  // 考勤管理权限默认授予行政人事主管、人事专员、行政专员，可在岗位管理中调整。
+  DEFAULT_POSITIONS.forEach((p) => {
+    if (typeof p.attendanceRequired !== 'boolean') p.attendanceRequired = !String(p.id || '').startsWith('pos_gov_');
+    if (typeof p.attendanceManager !== 'boolean') p.attendanceManager = ['pos_hr_manager', 'pos_hr_specialist', 'pos_hr_admin'].indexOf(p.id) >= 0;
+    const dept = DEFAULT_DEPARTMENTS.find((d) => d.id === p.departmentId);
+    const dash = defaultDashboardForPosition(p, dept);
+    p.dashboardTemplate = dash.template;
+    p.dashboardScope = dash.scope;
+  });
+
+  const DEPT_ALIASES = {
+    '总经办': '经营层', '管理层': '经营层', '经营层': '经营层', '治理层': '治理层',
+    '仓储部': '仓储物流部', '仓储物流部': '仓储物流部',
+    '人事行政部': '行政人事部', '行政人事部': '行政人事部',
+    '技术部': '技术/工艺部', '技术工艺部': '技术/工艺部', '技术/工艺部': '技术/工艺部',
+    '安全环保': '安全环保部', '安全环保部': '安全环保部'
+  };
+  const POSITION_ALIASES = {
+    '总经理': ['总经理（厂长）'],
+    '生产主管': ['厂长/生产经理', '生产经理'],
+    '生产经理': ['厂长/生产经理', '生产副总/生产经理'],
+    '财务主管': ['财务负责人'],
+    '财务经理': ['财务负责人'],
+    '行政人事': ['行政人事主管'],
+    '仓储主管': ['仓储主管']
+  };
+  const normalizeDeptName = (name) => DEPT_ALIASES[String(name || '').trim()] || String(name || '').trim();
+
   function defaultMeta() {
     const now = util.nowStr();
     return {
@@ -39,14 +188,15 @@
         { id: 'r_sales', name: '销售经理', desc: '销售、库存查看、报表、基础资料与协同', modules: ['dashboard', 'sales', 'inventory', 'reports', 'master', 'oa'], builtin: true },
         { id: 'r_warehouse', name: '仓储主管', desc: '采购、库存、生产、报表、基础资料与协同', modules: ['dashboard', 'purchase', 'inventory', 'production', 'reports', 'master', 'oa'], builtin: true },
         { id: 'r_finance', name: '财务主管', desc: '财务、销售、采购、报表与基础资料', modules: ['dashboard', 'finance', 'sales', 'purchase', 'reports', 'master', 'oa'], builtin: true },
-        { id: 'r_hr', name: '人事行政', desc: '人事工资、协同办公、报表与基础资料', modules: ['dashboard', 'hr', 'oa', 'master', 'reports'], builtin: true }
+        { id: 'r_hr', name: '人事行政', desc: '人事工资、协同办公、报表与基础资料', modules: ['dashboard', 'hr', 'oa', 'master', 'reports'], builtin: true },
+        Object.assign({}, EMPLOYEE_ROLE)
       ],
       users: [
-        { id: 'u_admin', name: '陈晓枫', account: 'admin', password: '123456', roleId: 'r_admin', dept: '管理层', status: '启用', createdAt: now },
+        { id: 'u_admin', name: '陈晓枫', account: 'admin', password: '123456', roleId: 'r_admin', dept: '经营层', status: '启用', createdAt: now },
         { id: 'u_sales', name: '林可', account: 'sales', password: '123456', roleId: 'r_sales', dept: '销售部', status: '启用', createdAt: now },
-        { id: 'u_warehouse', name: '孙浩', account: 'warehouse', password: '123456', roleId: 'r_warehouse', dept: '仓储部', status: '启用', createdAt: now },
+        { id: 'u_warehouse', name: '孙浩', account: 'warehouse', password: '123456', roleId: 'r_warehouse', dept: '仓储物流部', status: '启用', createdAt: now },
         { id: 'u_finance', name: '赵敏', account: 'finance', password: '123456', roleId: 'r_finance', dept: '财务部', status: '启用', createdAt: now },
-        { id: 'u_hr', name: '吴桐', account: 'hr', password: '123456', roleId: 'r_hr', dept: '人事行政部', status: '启用', createdAt: now }
+        { id: 'u_hr', name: '吴桐', account: 'hr', password: '123456', roleId: 'r_hr', dept: '行政人事部', status: '启用', createdAt: now }
       ],
       currentUserId: null
     };
@@ -67,6 +217,8 @@
       salesOrders: [], quotes: [], purchaseOrders: [], payments: [],
       boms: [], productionOrders: [],
       expenses: [], employees: [], attendance: [], payrolls: [],
+      departments: DEFAULT_DEPARTMENTS.map((x) => Object.assign({}, x)),
+      positions: DEFAULT_POSITIONS.map((x) => Object.assign({}, x)),
       approvals: [], announcements: [], tasks: [], events: [], afterSales: [],
       logs: []
     };
@@ -76,6 +228,262 @@
     meta: null,
     data: null,
     _seeding: false,
+
+    /* ---------------- 组织架构兼容与迁移 ---------------- */
+    ensureOrgData(data) {
+      if (!data || !Array.isArray(data.employees)) return data;
+      if (!Array.isArray(data.departments)) data.departments = DEFAULT_DEPARTMENTS.map((x) => Object.assign({}, x));
+      if (!Array.isArray(data.positions)) data.positions = DEFAULT_POSITIONS.map((x) => Object.assign({}, x));
+      (data.positions || []).forEach((pos) => {
+        const dept = (data.departments || []).find((d) => d.id === pos.departmentId);
+        if (typeof pos.attendanceRequired !== 'boolean') pos.attendanceRequired = !(dept && dept.level === '治理层');
+        if (typeof pos.attendanceManager !== 'boolean') pos.attendanceManager = ['行政人事主管', '人事专员', '行政专员'].indexOf(pos.name) >= 0 || ['pos_hr_manager', 'pos_hr_specialist', 'pos_hr_admin'].indexOf(pos.id) >= 0;
+        const dash = defaultDashboardForPosition(pos, dept);
+        if (DASHBOARD_TEMPLATE_IDS.indexOf(pos.dashboardTemplate) < 0) pos.dashboardTemplate = dash.template;
+        if (DASHBOARD_SCOPE_IDS.indexOf(pos.dashboardScope) < 0) pos.dashboardScope = dash.scope;
+      });
+      const findDept = (emp) => {
+        if (emp.departmentId) {
+          const byId = data.departments.find((x) => x.id === emp.departmentId);
+          if (byId) return byId;
+        }
+        const raw = String(emp.dept || '').trim();
+        const normalized = normalizeDeptName(raw);
+        let d = data.departments.find((x) => x.name === raw || x.name === normalized);
+        if (!d) {
+          d = {
+            id: util.uid('dept'), name: raw || '未分配部门', level: '职能部门',
+            order: data.departments.length + 1, note: '由历史员工数据自动补建'
+          };
+          data.departments.push(d);
+        }
+        return d;
+      };
+      const findPosition = (emp, dept) => {
+        if (emp.positionId) {
+          const byId = data.positions.find((x) => x.id === emp.positionId && x.departmentId === dept.id);
+          if (byId) return byId;
+        }
+        const raw = String(emp.position || '').trim();
+        const candidates = [raw].concat(POSITION_ALIASES[raw] || []);
+        for (let i = 0; i < candidates.length; i++) {
+          if (!candidates[i]) continue;
+          const hit = data.positions.find((x) => x.departmentId === dept.id && x.name === candidates[i]);
+          if (hit) return hit;
+        }
+        const name = raw || '未定岗位';
+        const isManager = /经理|主管|主任|厂长|负责人|总经理|董事|监事|副总/.test(name);
+        const level = /董事|监事/.test(name) ? '治理层' : (/总经理|副总|财务负责人|质量负责人/.test(name) && dept.level === '经营层' ? '经营层' : (isManager ? '部门负责人' : '执行层'));
+        const pos = {
+          id: util.uid('pos'), name, departmentId: dept.id, level, isManager,
+          order: data.positions.filter((x) => x.departmentId === dept.id).length + 1,
+          note: '由历史员工数据自动补建'
+        };
+        data.positions.push(pos);
+        return pos;
+      };
+      data.employees.forEach((emp) => {
+        const dept = findDept(emp);
+        const pos = findPosition(emp, dept);
+        emp.departmentId = dept.id;
+        emp.dept = dept.name;
+        emp.positionId = pos.id;
+        emp.position = pos.name;
+        emp.level = pos.level || emp.level || '';
+      });
+      this.normalizeDemoOwnership(data);
+      return data;
+    },
+    // 演示账套的历史单据由系统生成；为了让部门/本人工作台能展示数据，按业务线归属到对应演示员工。
+    normalizeDemoOwnership(data, opts) {
+      if (!data || !data.company || data.company.id !== 'demo') return;
+      const force = !!(opts && opts.force);
+      const assign = (arr, name) => {
+        (arr || []).forEach((row) => {
+          if (force || !row.createdBy || row.createdBy === '系统') row.createdBy = name;
+        });
+      };
+      assign(data.salesOrders, '林可');
+      assign(data.quotes, '林可');
+      assign((data.payments || []).filter((p) => p.orderType === 'sales'), '林可');
+      assign(data.purchaseOrders, '孙浩');
+      assign((data.payments || []).filter((p) => p.orderType === 'purchase'), '孙浩');
+      assign(data.productionOrders, '周远');
+      assign(data.boms, '周远');
+      assign(data.expenses, '赵敏');
+      assign(data.afterSales, '林可');
+    },
+
+    /* ---------------- 员工与登录账号 ---------------- */
+    ensureBaseRoles() {
+      if (this.meta && this.meta.roles && !this.meta.roles.some((r) => r.id === EMPLOYEE_ROLE.id)) {
+        this.meta.roles.push(Object.assign({}, EMPLOYEE_ROLE));
+      }
+    },
+    defaultRoleForEmployee(departmentId, positionId) {
+      const data = this.data || {};
+      const dept = (data.departments || []).find((d) => d.id === departmentId);
+      const pos = (data.positions || []).find((p) => p.id === positionId);
+      if (!dept) return EMPLOYEE_ROLE.id;
+      if (dept.level === '治理层' || dept.level === '经营层') return 'r_admin';
+      if (dept.id === 'dept_fin') return 'r_finance';
+      if (dept.id === 'dept_sales') return 'r_sales';
+      if (dept.id === 'dept_hr') return 'r_hr';
+      if (pos && pos.isManager) return 'r_warehouse';
+      return EMPLOYEE_ROLE.id;
+    },
+    userForEmployee(emp) {
+      if (!this.meta || !emp) return null;
+      return this.meta.users.find((u) => u.employeeId === emp.id) || (emp.userId ? this.meta.users.find((u) => u.id === emp.userId) : null) || null;
+    },
+    employeeForUser(user) {
+      if (!user || !this.data || !Array.isArray(this.data.employees)) return null;
+      return this.data.employees.find((e) => e.userId === user.id || (user.employeeId && e.id === user.employeeId)) || null;
+    },
+    linkEmployeeUsers() {
+      if (!this.meta || !this.data || !Array.isArray(this.data.employees)) return;
+      const employees = this.data.employees;
+      this.meta.users.forEach((u) => {
+        if (u.employeeId || u.status !== '启用') return;
+        const match = employees.find((e) => e.name === u.name && !e.userId);
+        if (match) {
+          u.employeeId = match.id;
+          match.userId = u.id;
+          if (!u.dept) u.dept = match.dept || '';
+        }
+      });
+      employees.forEach((emp) => {
+        const u = this.userForEmployee(emp);
+        if (u) {
+          if (!u.employeeId) u.employeeId = emp.id;
+          if (!emp.userId) emp.userId = u.id;
+        } else if (emp.userId) {
+          emp.userId = '';
+        }
+      });
+    },
+    syncEmployeeLogin(emp, opts) {
+      opts = opts || {};
+      if (!emp) throw new Error('员工不存在');
+      if (!this.meta) throw new Error('系统尚未初始化');
+      const existing = this.userForEmployee(emp);
+      const enabled = opts.enabled !== false && emp.status !== '离职';
+      if (!enabled) {
+        if (existing) {
+          existing.name = emp.name || existing.name;
+          existing.dept = emp.dept || existing.dept;
+          existing.employeeId = emp.id;
+          existing.status = '停用';
+          emp.userId = existing.id;
+        }
+        return existing || null;
+      }
+      const account = String(opts.account || (existing && existing.account) || emp.code || '').trim();
+      if (!account) throw new Error('请输入登录账号');
+      const password = opts.password == null ? '' : String(opts.password);
+      if (!existing && !password) throw new Error('请输入初始密码');
+      if (password && password.length < 6) throw new Error('登录密码至少 6 位');
+      if (this.meta.users.some((u) => (!existing || u.id !== existing.id) && String(u.account).trim().toLowerCase() === account.toLowerCase())) throw new Error('登录账号已存在');
+      const roleId = opts.roleId || (existing && existing.roleId) || this.defaultRoleForEmployee(emp.departmentId, emp.positionId);
+      if (!this.meta.roles.some((r) => r.id === roleId)) throw new Error('请选择有效的系统角色');
+      if (existing) {
+        Object.assign(existing, { name: emp.name, account, roleId, dept: emp.dept || '', status: '启用', employeeId: emp.id });
+        if (password) existing.password = password;
+        emp.userId = existing.id;
+        return existing;
+      }
+      const user = { id: util.uid('user'), name: emp.name, account, password, roleId, dept: emp.dept || '', status: '启用', employeeId: emp.id, createdAt: util.nowStr() };
+      this.meta.users.push(user);
+      emp.userId = user.id;
+      return user;
+    },
+
+    /* ---------------- 考勤权限 ---------------- */
+    currentEmployee() {
+      return this.employeeForUser(this.currentUser());
+    },
+    employeePosition(emp) {
+      if (!emp || !this.data) return null;
+      return (this.data.positions || []).find((p) => p.id === emp.positionId) || null;
+    },
+    attendanceRequiredForEmployee(emp) {
+      if (!emp) return false;
+      const pos = this.employeePosition(emp);
+      return !pos || pos.attendanceRequired !== false;
+    },
+    canViewOwnAttendance() {
+      const emp = this.currentEmployee();
+      return !!emp && this.attendanceRequiredForEmployee(emp);
+    },
+    canManageAttendance() {
+      const role = this.currentRole();
+      if (role && role.modules && role.modules.indexOf('*') >= 0) return true;
+      const emp = this.currentEmployee();
+      const pos = emp ? this.employeePosition(emp) : null;
+      return !!(pos && pos.attendanceManager === true);
+    },
+    employeesRequiringAttendance() {
+      return (this.data.employees || []).filter((e) => e.status !== '离职' && this.attendanceRequiredForEmployee(e));
+    },
+
+    /* ---------------- 工作台画像 ---------------- */
+    dashboardTemplateName(id) { return dashboardOptionName(DASHBOARD_TEMPLATES, id); },
+    dashboardScopeName(id) { return dashboardOptionName(DASHBOARD_SCOPES, id); },
+    defaultDashboardForPosition(pos, dept) {
+      const d = typeof dept === 'string' ? ((this.data && this.data.departments) || []).find((x) => x.id === dept) : dept;
+      return defaultDashboardForPosition(pos, d);
+    },
+    dashboardProfile() {
+      const role = this.currentRole();
+      const user = this.currentUser();
+      const emp = this.currentEmployee();
+      const pos = emp ? this.employeePosition(emp) : null;
+      const dept = emp ? (this.data.departments || []).find((d) => d.id === emp.departmentId) : null;
+      const fallback = emp
+        ? defaultDashboardForPosition(pos, dept)
+        : (ROLE_DASHBOARD_DEFAULTS[role && role.id] || (role && role.modules && role.modules.indexOf('*') >= 0 ? { template: 'executive', scope: 'company' } : { template: 'employee', scope: 'self' }));
+      let template = (pos && pos.dashboardTemplate) || fallback.template;
+      let scope = (pos && pos.dashboardScope) || fallback.scope;
+      if (DASHBOARD_TEMPLATE_IDS.indexOf(template) < 0) template = fallback.template;
+      if (DASHBOARD_SCOPE_IDS.indexOf(scope) < 0) scope = fallback.scope;
+      return {
+        user, role, employee: emp, position: pos, department: dept,
+        template, scope,
+        templateName: dashboardOptionName(DASHBOARD_TEMPLATES, template) || '员工个人',
+        scopeName: dashboardOptionName(DASHBOARD_SCOPES, scope) || '本人'
+      };
+    },
+    dashboardScopeContext() {
+      const profile = this.dashboardProfile();
+      if (profile.scope === 'company') return { all: true, names: null, employeeIds: null, userIds: null, profile };
+      const emp = profile.employee;
+      const user = profile.user;
+      const dept = profile.department || (emp ? (this.data.departments || []).find((d) => d.id === emp.departmentId) : null);
+      const deptId = dept ? dept.id : (emp ? emp.departmentId : null);
+      const deptName = dept ? dept.name : (emp ? emp.dept : (user ? user.dept : ''));
+      const employees = profile.scope === 'self'
+        ? (emp ? [emp] : [])
+        : (this.data.employees || []).filter((e) => (deptId && e.departmentId === deptId) || (!deptId && deptName && e.dept === deptName));
+      const employeeIds = employees.map((e) => e.id);
+      const names = employees.map((e) => e.name);
+      if (user) names.push(user.name);
+      const userIds = [];
+      if (user) userIds.push(user.id);
+      if (profile.scope === 'department') {
+        (this.meta.users || []).forEach((u) => {
+          if (user && u.id === user.id) return;
+          if (u.employeeId && employeeIds.indexOf(u.employeeId) >= 0) userIds.push(u.id);
+          else if (!u.employeeId && deptName && u.dept === deptName) userIds.push(u.id);
+        });
+      }
+      return {
+        all: false,
+        names: Array.from(new Set(names)),
+        employeeIds: Array.from(new Set(employeeIds)),
+        userIds: Array.from(new Set(userIds)),
+        profile
+      };
+    },
 
     /* ---------------- 初始化与持久化 ---------------- */
     init() {
@@ -88,6 +496,8 @@
         meta.currentCompanyId = meta.companies[0].id;
       }
       this.meta = meta;
+      this.ensureBaseRoles();
+      if (this.meta.users) this.meta.users.forEach((u) => { if (Object.prototype.hasOwnProperty.call(DEPT_ALIASES, u.dept)) u.dept = DEPT_ALIASES[u.dept]; });
       const cid = meta.currentCompanyId;
       let data = XF.storage.get(DATA_PREFIX + cid, null);
       if (!data) {
@@ -99,7 +509,9 @@
         }
         XF.storage.set(DATA_PREFIX + cid, data);
       }
+      this.ensureOrgData(data);
       this.data = data;
+      this.linkEmployeeUsers();
       this.save();
       return this.data;
     },
@@ -108,6 +520,20 @@
       if (this._seeding) return;
       if (this.meta) XF.storage.set(META_KEY, this.meta);
       if (this.data && this.data.company) XF.storage.set(DATA_PREFIX + this.data.company.id, this.data);
+    },
+    syncFromStorage() {
+      const meta = XF.storage.get(META_KEY, null);
+      if (!meta || !meta.companies || !meta.roles || !meta.users) return false;
+      this.meta = meta;
+      this.ensureBaseRoles();
+      const cid = meta.currentCompanyId;
+      if (!cid) return false;
+      const data = XF.storage.get(DATA_PREFIX + cid, null);
+      if (!data) return false;
+      this.ensureOrgData(data);
+      this.data = data;
+      this.linkEmployeeUsers();
+      return true;
     },
 
     /* ---------------- 账号与权限 ---------------- */
@@ -124,15 +550,27 @@
       return u ? (this.meta.roles.find((r) => r.id === u.roleId) || null) : null;
     },
     can(moduleId) {
+      if (moduleId === 'attendance') return this.canViewOwnAttendance() || this.canManageAttendance();
       const role = this.currentRole();
       if (!role) return false;
       return role.modules.indexOf('*') >= 0 || role.modules.indexOf(moduleId) >= 0;
     },
     login(account, password) {
-      const u = this.meta.users.find((x) => x.account === String(account || '').trim());
-      if (!u) throw new Error('账号不存在');
+      const input = String(account || '').trim();
+      const lower = input.toLowerCase();
+      let u = this.meta.users.find((x) => String(x.account || '').trim().toLowerCase() === lower);
+      if (!u && this.data && Array.isArray(this.data.employees)) {
+        const emp = this.data.employees.find((e) => String(e.code || '').trim().toLowerCase() === lower);
+        if (emp) u = this.userForEmployee(emp);
+      }
+      if (!u) throw new Error('账号或工号不存在');
       if (u.status !== '启用') throw new Error('该账号已被停用');
+      if (u.employeeId && this.data && Array.isArray(this.data.employees)) {
+        const emp = this.data.employees.find((e) => e.id === u.employeeId);
+        if (emp && emp.status === '离职') throw new Error('该员工已离职，账号已停用');
+      }
       if (u.password !== String(password || '')) throw new Error('密码不正确');
+      u.lastLoginAt = util.nowStr();
       this.meta.currentUserId = u.id;
       this.save();
       return u;
@@ -175,7 +613,10 @@
         data = newCompanyData(comp);
         XF.storage.set(DATA_PREFIX + id, data);
       }
+      this.ensureOrgData(data);
       this.data = data;
+      this.ensureBaseRoles();
+      this.linkEmployeeUsers();
       this.save();
       return data;
     },
@@ -188,6 +629,7 @@
       this.meta.currentCompanyId = DEMO_ID;
       const data = this.createDemoData();
       this.data = data;
+      this.linkEmployeeUsers();
       this.save();
       return data;
     },
@@ -211,9 +653,11 @@
       meta.currentUserId = null;
       XF.storage.set(META_KEY, meta);
       Object.keys(payload.data).forEach((cid) => {
+        if (payload.data[cid]) this.ensureOrgData(payload.data[cid]);
         XF.storage.set(DATA_PREFIX + cid, payload.data[cid]);
       });
       this.meta = meta;
+      this.ensureBaseRoles();
       this.meta.currentCompanyId = meta.currentCompanyId || meta.companies[0].id;
       this.data = payload.data[this.meta.currentCompanyId];
       if (!this.data) {
@@ -222,6 +666,7 @@
         this.data = newCompanyData(comp);
         XF.storage.set(DATA_PREFIX + comp.id, this.data);
       }
+      this.linkEmployeeUsers();
       this.save();
       return this.data;
     },
@@ -1098,6 +1543,49 @@
       this.log('删除费用', expense.no);
       this.commit();
     },
+
+    /* ---------------- 考勤记录 ---------------- */
+    saveAttendance(payload, id) {
+      payload = payload || {};
+      if (!this.canManageAttendance()) throw new Error('当前岗位没有考勤管理权限');
+      const date = String(payload.date || '').trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('请选择考勤日期');
+      const emp = this.employee(payload.employeeId);
+      if (!emp) throw new Error('请选择员工');
+      const status = String(payload.status || '');
+      if ((XF.ATTENDANCE_STATUS || []).indexOf(status) < 0) throw new Error('请选择考勤状态');
+      const overtimeHours = util.round2(Number(payload.overtimeHours) || 0);
+      if (overtimeHours < 0) throw new Error('加班小时不能小于 0');
+      const now = util.nowStr();
+      const me = this.currentUser();
+      const operator = me ? me.name : '';
+      const existing = id ? (this.data.attendance || []).find((a) => a.id === id) : null;
+      if (id && !existing) throw new Error('考勤记录不存在');
+      if (existing) {
+        if (this.data.attendance.some((a) => a.id !== existing.id && a.employeeId === emp.id && a.date === date)) throw new Error('该员工当天已有考勤记录');
+        Object.assign(existing, { date, employeeId: emp.id, status, overtimeHours, note: payload.note || '', updatedAt: now, updatedBy: operator });
+        this.log('编辑考勤', date + ' · ' + emp.name + ' · ' + status);
+        this.commit();
+        return existing;
+      }
+      if (emp.status === '离职') throw new Error('离职员工不能登记考勤');
+      if (!this.attendanceRequiredForEmployee(emp)) throw new Error('该岗位无需考勤');
+      if (this.data.attendance.some((a) => a.employeeId === emp.id && a.date === date)) throw new Error('该员工当天已有考勤记录');
+      const row = { id: util.uid('att'), date, employeeId: emp.id, status, overtimeHours, note: payload.note || '', createdAt: now, createdBy: operator, updatedAt: now, updatedBy: operator };
+      this.data.attendance.push(row);
+      this.log('登记考勤', date + ' · ' + emp.name + ' · ' + status);
+      this.commit();
+      return row;
+    },
+    deleteAttendance(id) {
+      if (!this.canManageAttendance()) throw new Error('当前岗位没有考勤管理权限');
+      const row = (this.data.attendance || []).find((a) => a.id === id);
+      if (!row) throw new Error('考勤记录不存在');
+      const emp = this.employee(row.employeeId);
+      this.data.attendance = this.data.attendance.filter((a) => a.id !== id);
+      this.log('删除考勤', row.date + ' · ' + (emp ? emp.name : '') + ' · ' + row.status);
+      this.commit();
+    },
     generatePayroll(month, opts) {
       const m = String(month || '').slice(0, 7);
       if (!/^\d{4}-\d{2}$/.test(m)) throw new Error('请选择工资月份');
@@ -1165,16 +1653,23 @@
         const row = this.data.approvals.find((a) => a.id === id);
         if (!row) throw new Error('审批单不存在');
         if (row.status !== '待审批') throw new Error('已处理的审批不可修改');
-        Object.assign(row, { title, type: payload.type || '其他', amount: util.round2(Number(payload.amount) || 0), content: payload.content || '', applicantId: payload.applicantId || row.applicantId, approverId: payload.approverId || row.approverId });
+        const applicantId = payload.applicantId || row.applicantId;
+        const approverId = payload.approverId || row.approverId;
+        if (!approverId) throw new Error('请选择审批人');
+        if (applicantId && approverId === applicantId) throw new Error('发起人不能同时作为审批人');
+        Object.assign(row, { title, type: payload.type || '其他', amount: util.round2(Number(payload.amount) || 0), content: payload.content || '', applicantId, approverId });
         this.log('编辑审批', row.no);
         this.commit();
         return row;
       }
+      const applicantId = payload.applicantId || (this.currentUser() ? this.currentUser().id : '');
+      const approverId = payload.approverId || '';
+      if (!approverId) throw new Error('请选择审批人');
+      if (applicantId && approverId === applicantId) throw new Error('发起人不能同时作为审批人');
       const row = {
         id: util.uid('ap'), no: this.nextNo('SP', date), date, title, type: payload.type || '其他',
         amount: util.round2(Number(payload.amount) || 0), content: payload.content || '',
-        applicantId: payload.applicantId || (this.currentUser() ? this.currentUser().id : ''),
-        approverId: payload.approverId || '', status: '待审批', createdAt: util.nowStr(), decidedAt: null, comment: ''
+        applicantId, approverId, status: '待审批', createdAt: util.nowStr(), decidedAt: null, comment: ''
       };
       this.data.approvals.push(row);
       this.log('发起审批', row.no + ' · ' + row.title);
@@ -1186,9 +1681,14 @@
       if (!row) throw new Error('审批单不存在');
       if (row.status !== '待审批') throw new Error('该审批已处理');
       if (status !== '已通过' && status !== '已驳回') throw new Error('审批结果无效');
+      const me = this.currentUser();
+      const approver = me ? me.id : (approverId || '');
+      if (!approver) throw new Error('无法确定审批人');
+      if (row.approverId && row.approverId !== approver) throw new Error('仅指定审批人可处理该审批');
+      if (row.applicantId && approver === row.applicantId) throw new Error('发起人不能审批自己发起的事项');
       row.status = status;
       row.comment = comment || '';
-      row.approverId = approverId || (this.currentUser() ? this.currentUser().id : '');
+      row.approverId = approver;
       row.decidedAt = util.nowStr();
       this.log('审批处理', row.no + ' · ' + status);
       this.commit();
@@ -1439,5 +1939,11 @@
 
   Store.ACCOUNT_DEFS = ACCOUNT_DEFS;
   Store.newCompanyData = newCompanyData;
+  Store.DEPARTMENT_LEVELS = DEPARTMENT_LEVELS;
+  Store.POSITION_LEVELS = POSITION_LEVELS;
+  Store.DASHBOARD_TEMPLATES = DASHBOARD_TEMPLATES;
+  Store.DASHBOARD_SCOPES = DASHBOARD_SCOPES;
+  Store.DEFAULT_DEPARTMENTS = DEFAULT_DEPARTMENTS;
+  Store.DEFAULT_POSITIONS = DEFAULT_POSITIONS;
   XF.Store = Store;
 })(typeof window !== 'undefined' ? window : globalThis);

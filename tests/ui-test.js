@@ -71,6 +71,19 @@
     if (!window.XF || !XF.app) throw new Error('应用未加载');
     if (!Store.currentUser()) throw new Error('自动登录失败');
 
+    async function logoutToLogin() {
+      clickEl(document.querySelector('[data-top="user"]'), '用户菜单');
+      await waitFor(() => document.querySelector('#user-menu.open'), '用户菜单打开');
+      clickEl(document.querySelector('[data-top="logout"]'), '退出登录');
+      await waitFor(() => document.querySelector('#login-form'), '登录页');
+    }
+    async function loginAs(account, password) {
+      setInput(document.querySelector('#login-account'), account);
+      setInput(document.querySelector('#login-password'), password);
+      document.querySelector('#login-form button[type="submit"]').click();
+      await waitFor(() => document.querySelector('#app-shell') && Store.currentUser() && Store.currentUser().account === account, '登录账号 ' + account);
+    }
+
     await step('初始化与登录状态', async () => {
       await waitFor(() => document.querySelector('#app-shell'), '应用外壳');
       check(Store.currentUser().account === 'admin', '应自动登录为 admin');
@@ -286,14 +299,90 @@
       await waitFor(() => !Store.meta.roles.some((x) => x.id === role.id) && !document.querySelector('.modal-overlay'), '删除角色');
     });
 
+    await step('人事工资：新增员工时部门与职位从已有选项中下拉选择', async () => {
+      await go('hr');
+      clickEl(document.querySelector('[data-act="tab"][data-tab="employees"]'), '员工档案页签');
+      await waitFor(() => document.querySelector('[data-act="new-employee"]'), '新增员工按钮');
+      const before = Store.data.employees.length;
+      clickEl(document.querySelector('[data-act="new-employee"]'), '新增员工');
+      const modal = await waitFor(() => document.querySelector('.modal-overlay .modal'), '员工弹窗');
+      const deptSel = modal.querySelector('select[name="departmentId"]');
+      const posSel = modal.querySelector('select[name="positionId"]');
+      check(!!deptSel && deptSel.tagName === 'SELECT', '部门必须是下拉选择框，不能是文本输入');
+      check(!!posSel && posSel.tagName === 'SELECT', '职位必须是下拉选择框，不能是文本输入');
+      const deptOptions = Array.from(deptSel.options).map((o) => o.value);
+      check(deptOptions.indexOf('dept_sales') >= 0 && deptOptions.indexOf('dept_prod') >= 0, '部门选项应包含已有部门');
+      setInput(modal.querySelector('input[name="name"]'), 'UI测试员工');
+      choose(deptSel, 'dept_prod');
+      await waitFor(() => posSel.querySelector('option[value="pos_prod_operator"]'), '部门变化后职位选项联动');
+      const posOptions = Array.from(posSel.options).map((o) => o.value);
+      check(posOptions.indexOf('pos_prod_manager') >= 0 && posOptions.indexOf('pos_prod_operator') >= 0, '职位选项应包含该部门已有岗位');
+      check(posOptions.indexOf('pos_fin_accountant') < 0, '职位选项应只显示当前部门岗位');
+      choose(posSel, 'pos_prod_operator');
+      const loginToggle = modal.querySelector('input[name="loginEnabled"]');
+      check(!!loginToggle && loginToggle.checked, '新员工默认应启用登录账号');
+      loginToggle.checked = false; loginToggle.dispatchEvent(new Event('change', { bubbles: true }));
+      await waitFor(() => modal.querySelector('input[name="loginAccount"]').closest('.field').style.display === 'none', '关闭登录后应隐藏登录字段');
+      modal.querySelector('button[type="submit"]').click();
+      const emp = await waitFor(() => {
+        const e = Store.data.employees.find((x) => x.name === 'UI测试员工');
+        return e && !document.querySelector('.modal-overlay') ? e : null;
+      }, '保存员工');
+      check(emp.departmentId === 'dept_prod' && emp.positionId === 'pos_prod_operator', '员工部门/职位 ID 应正确保存');
+      check(emp.dept === '生产部' && emp.position === '操作工' && emp.level === '操作层', '员工部门/职位/职级应联动保存');
+      check(Store.data.employees.length === before + 1, '员工数量应增加 1');
+      await waitFor(() => document.querySelector('[data-act="delete-employee"][data-id="' + emp.id + '"]'), '删除员工按钮');
+      document.querySelector('[data-act="delete-employee"][data-id="' + emp.id + '"]').click();
+      const ok = await waitFor(() => document.querySelector('.modal-overlay [data-ok]'), '删除员工确认');
+      ok.click();
+      await waitFor(() => !Store.data.employees.some((x) => x.id === emp.id) && !document.querySelector('.modal-overlay'), '删除测试员工');
+    });
+
+    await step('组织架构：新增/删除部门与岗位', async () => {
+      await go('hr');
+      clickEl(document.querySelector('[data-act="tab"][data-tab="organization"]'), '组织架构页签');
+      await waitFor(() => document.querySelector('[data-act="new-department"]'), '新增部门按钮');
+      clickEl(document.querySelector('[data-act="new-department"]'), '新增部门');
+      const deptModal = await waitFor(() => document.querySelector('.modal-overlay .modal'), '部门弹窗');
+      setInput(deptModal.querySelector('input[name="name"]'), 'UI测试部');
+      deptModal.querySelector('button[type="submit"]').click();
+      const dep = await waitFor(() => {
+        const x = Store.data.departments.find((d) => d.name === 'UI测试部');
+        return x && !document.querySelector('.modal-overlay') ? x : null;
+      }, '新增部门');
+      await waitFor(() => document.querySelector('[data-act="new-position"]'), '新增岗位按钮');
+      clickEl(document.querySelector('[data-act="new-position"]'), '新增岗位');
+      const posModal = await waitFor(() => document.querySelector('.modal-overlay .modal'), '岗位弹窗');
+      choose(posModal.querySelector('select[name="departmentId"]'), dep.id);
+      setInput(posModal.querySelector('input[name="name"]'), 'UI测试岗');
+      choose(posModal.querySelector('select[name="level"]'), '执行层');
+      posModal.querySelector('button[type="submit"]').click();
+      const pos = await waitFor(() => {
+        const x = Store.data.positions.find((p) => p.name === 'UI测试岗' && p.departmentId === dep.id);
+        return x && !document.querySelector('.modal-overlay') ? x : null;
+      }, '新增岗位');
+      check(pos.departmentId === dep.id && pos.level === '执行层', '新增岗位应归属正确部门');
+      await waitFor(() => document.querySelector('[data-act="delete-position"][data-id="' + pos.id + '"]'), '删除岗位按钮');
+      document.querySelector('[data-act="delete-position"][data-id="' + pos.id + '"]').click();
+      let ok = await waitFor(() => document.querySelector('.modal-overlay [data-ok]'), '删除岗位确认');
+      ok.click();
+      await waitFor(() => !Store.data.positions.some((x) => x.id === pos.id) && !document.querySelector('.modal-overlay'), '删除岗位');
+      await waitFor(() => document.querySelector('[data-act="delete-department"][data-id="' + dep.id + '"]'), '删除部门按钮');
+      document.querySelector('[data-act="delete-department"][data-id="' + dep.id + '"]').click();
+      ok = await waitFor(() => document.querySelector('.modal-overlay [data-ok]'), '删除部门确认');
+      ok.click();
+      await waitFor(() => !Store.data.departments.some((x) => x.id === dep.id) && !document.querySelector('.modal-overlay'), '删除部门');
+    });
+
     await step('各模块页签渲染检查', async () => {
       const tabMap = {
         sales: ['orders', 'quotes', 'afterSales'],
         inventory: ['overview', 'movements', 'transfers', 'counts', 'alerts'],
         production: ['orders', 'boms', 'mrp'],
         finance: ['vouchers', 'trial', 'profit', 'balance', 'arap', 'payments', 'expenses'],
-        hr: ['employees', 'attendance', 'payroll'],
-        oa: ['approvals', 'announcements', 'tasks', 'events'],
+        hr: ['employees', 'organization', 'payroll'],
+        attendance: ['mine', 'manage'],
+        oa: ['approvals', 'matrix', 'announcements', 'tasks', 'events'],
         master: ['customers', 'suppliers', 'products', 'warehouses'],
         settings: ['company', 'users', 'roles', 'companies', 'data', 'logs']
       };
@@ -372,6 +461,187 @@
       choose(document.querySelector('#company-switch-select'), 'demo');
       await waitFor(() => Store.data.company.id === 'demo', '切回演示账套');
       check(Store.data.customers.length > 0, '演示账套应恢复原客户数据');
+    });
+
+    await step('新员工登录：账号开通、账号登录与修改密码', async () => {
+      await go('hr');
+      clickEl(document.querySelector('[data-act="tab"][data-tab="employees"]'), '员工档案页签');
+      await waitFor(() => document.querySelector('[data-act="new-employee"]'), '新增员工按钮');
+      clickEl(document.querySelector('[data-act="new-employee"]'), '新增员工');
+      const modal = await waitFor(() => document.querySelector('.modal-overlay .modal'), '员工弹窗');
+      setInput(modal.querySelector('input[name="code"]'), 'E900');
+      setInput(modal.querySelector('input[name="name"]'), 'UI测试登录员工');
+      choose(modal.querySelector('select[name="departmentId"]'), 'dept_sales');
+      const posSel = modal.querySelector('select[name="positionId"]');
+      await waitFor(() => posSel.querySelector('option[value="pos_sales_rep"]'), '销售部职位联动');
+      choose(posSel, 'pos_sales_rep');
+      check(modal.querySelector('input[name="loginEnabled"]').checked, '新员工应默认启用登录账号');
+      setInput(modal.querySelector('input[name="loginAccount"]'), 'uitest_login');
+      setInput(modal.querySelector('input[name="loginPassword"]'), 'uitest123');
+      check(modal.querySelector('select[name="roleId"]').value === 'r_sales', '销售岗位默认角色应为销售经理');
+      modal.querySelector('button[type="submit"]').click();
+      const credential = await waitFor(() => document.querySelector('.modal-overlay [data-login-credential]'), '登录账号凭证弹窗');
+      check(credential.textContent.indexOf('uitest_login') >= 0 && credential.textContent.indexOf('uitest123') >= 0, '凭证弹窗应显示账号和初始密码');
+      const emp = await waitFor(() => Store.data.employees.find((x) => x.code === 'E900'), '员工已保存');
+      const user = Store.meta.users.find((x) => x.account === 'uitest_login');
+      check(!!user && user.employeeId === emp.id && emp.userId === user.id, '员工与登录账号应互相关联');
+      check(user.roleId === 'r_sales' && user.status === '启用', '登录账号角色和状态应正确');
+      document.querySelector('.modal-overlay .modal-x').click();
+      await waitNoModal();
+      clickEl(document.querySelector('[data-top="user"]'), '用户菜单');
+      await waitFor(() => document.querySelector('#user-menu.open'), '用户菜单打开');
+      clickEl(document.querySelector('[data-top="logout"]'), '退出登录');
+      await waitFor(() => document.querySelector('#login-form'), '登录页');
+      check(!!document.querySelector('.login-employee-hint'), '登录页应显示员工账号登录提示');
+      setInput(document.querySelector('#login-account'), 'uitest_login');
+      setInput(document.querySelector('#login-password'), 'uitest123');
+      document.querySelector('#login-form button[type="submit"]').click();
+      await waitFor(() => document.querySelector('#app-shell') && Store.currentUser() && Store.currentUser().account === 'uitest_login', '新员工账号登录');
+      check(Store.can('sales') && !Store.can('settings'), '新员工登录后应按角色显示权限');
+      check(document.querySelector('#app-shell').textContent.indexOf('UI测试登录员工') >= 0, '登录后应显示员工姓名');
+      clickEl(document.querySelector('[data-top="user"]'), '用户菜单');
+      await waitFor(() => document.querySelector('#user-menu.open'), '用户菜单打开');
+      clickEl(document.querySelector('[data-top="change-password"]'), '修改密码');
+      const pwdModal = await waitFor(() => document.querySelector('.modal-overlay .modal'), '修改密码弹窗');
+      setInput(pwdModal.querySelector('input[name="oldPassword"]'), 'uitest123');
+      setInput(pwdModal.querySelector('input[name="newPassword"]'), 'uitest456');
+      setInput(pwdModal.querySelector('input[name="confirmPassword"]'), 'uitest456');
+      pwdModal.querySelector('button[type="submit"]').click();
+      await waitFor(() => !document.querySelector('.modal-overlay') && Store.meta.users.find((u) => u.account === 'uitest_login').password === 'uitest456', '修改密码成功');
+      clickEl(document.querySelector('[data-top="user"]'), '用户菜单');
+      await waitFor(() => document.querySelector('#user-menu.open'), '用户菜单打开');
+      clickEl(document.querySelector('[data-top="logout"]'), '退出登录');
+      await waitFor(() => document.querySelector('#login-form'), '登录页');
+      check(document.querySelector('#login-account').value === 'uitest_login', '登录页应记住上次登录账号');
+      setInput(document.querySelector('#login-password'), 'uitest456');
+      document.querySelector('#login-form button[type="submit"]').click();
+      await waitFor(() => document.querySelector('#app-shell') && Store.currentUser() && Store.currentUser().account === 'uitest_login', '新密码登录');
+      clickEl(document.querySelector('[data-top="user"]'), '用户菜单');
+      await waitFor(() => document.querySelector('#user-menu.open'), '用户菜单打开');
+      clickEl(document.querySelector('[data-top="logout"]'), '退出登录');
+      await waitFor(() => document.querySelector('#login-form'), '登录页');
+      setInput(document.querySelector('#login-account'), 'admin');
+      setInput(document.querySelector('#login-password'), '123456');
+      document.querySelector('#login-form button[type="submit"]').click();
+      await waitFor(() => document.querySelector('#app-shell') && Store.currentUser() && Store.currentUser().account === 'admin', '管理员重新登录');
+      await go('hr');
+      clickEl(document.querySelector('[data-act="tab"][data-tab="employees"]'), '员工档案页签');
+      await waitFor(() => document.querySelector('[data-act="delete-employee"][data-id="' + emp.id + '"]'), '删除测试员工按钮');
+      document.querySelector('[data-act="delete-employee"][data-id="' + emp.id + '"]').click();
+      let ok = await waitFor(() => document.querySelector('.modal-overlay [data-ok]'), '删除员工确认');
+      ok.click();
+      await waitFor(() => !Store.data.employees.some((x) => x.id === emp.id) && !document.querySelector('.modal-overlay'), '删除测试员工');
+      check(Store.meta.users.find((x) => x.id === user.id).status === '停用', '删除员工后应停用登录账号');
+      await go('settings');
+      clickEl(document.querySelector('[data-act="tab"][data-tab="users"]'), '用户管理页签');
+      await waitFor(() => document.querySelector('[data-act="delete-user"][data-id="' + user.id + '"]'), '删除测试用户按钮');
+      document.querySelector('[data-act="delete-user"][data-id="' + user.id + '"]').click();
+      ok = await waitFor(() => document.querySelector('.modal-overlay [data-ok]'), '删除用户确认');
+      ok.click();
+      await waitFor(() => !Store.meta.users.some((x) => x.id === user.id) && !document.querySelector('.modal-overlay'), '删除测试用户');
+    });
+
+    await step('考勤：本人查看与负责考勤岗位的全员修改权限', async () => {
+      const currentMonth = XF.util.todayStr().slice(0, 7);
+      const testDate = currentMonth + '-20';
+      await go('attendance');
+      check(Store.canManageAttendance(), '管理员应能管理考勤');
+      check(!!document.querySelector('#view [data-act="tab"][data-tab="manage"].active'), '管理员默认应进入考勤管理');
+      clickEl(document.querySelector('[data-act="new-attendance"]'), '登记考勤');
+      let modal = await waitFor(() => document.querySelector('.modal-overlay .modal'), '考勤登记弹窗');
+      setInput(modal.querySelector('input[name="date"]'), testDate);
+      choose(modal.querySelector('select[name="employeeId"]'), 'e_lin');
+      choose(modal.querySelector('select[name="status"]'), '迟到');
+      setInput(modal.querySelector('input[name="overtimeHours"]'), '1');
+      setInput(modal.querySelector('textarea[name="note"]'), 'UI考勤测试');
+      modal.querySelector('button[type="submit"]').click();
+      const record = await waitFor(() => {
+        const a = Store.data.attendance.find((x) => x.employeeId === 'e_lin' && x.date === testDate);
+        return a && !document.querySelector('.modal-overlay') ? a : null;
+      }, '考勤记录保存');
+      check(record.status === '迟到' && record.note === 'UI考勤测试', '考勤记录内容应正确');
+      check(record.updatedBy === '陈晓枫' && !!record.updatedAt, '考勤记录应记录修改人和时间');
+      await waitFor(() => document.querySelector('#view [data-act="edit-attendance"][data-id="' + record.id + '"]'), '编辑考勤按钮');
+      document.querySelector('#view [data-act="edit-attendance"][data-id="' + record.id + '"]').click();
+      modal = await waitFor(() => document.querySelector('.modal-overlay .modal'), '考勤编辑弹窗');
+      choose(modal.querySelector('select[name="status"]'), '出差');
+      setInput(modal.querySelector('textarea[name="note"]'), 'UI考勤测试-已修改');
+      modal.querySelector('button[type="submit"]').click();
+      await waitFor(() => !document.querySelector('.modal-overlay') && record.status === '出差' && record.note === 'UI考勤测试-已修改', '考勤记录修改');
+      check(record.updatedBy === '陈晓枫', '修改人应为当前管理员');
+      await waitFor(() => document.querySelector('#view').textContent.indexOf('UI考勤测试-已修改') >= 0, '考勤修改实时刷新到列表');
+      await logoutToLogin();
+      await loginAs('sales', '123456');
+      await go('attendance');
+      await waitFor(() => document.querySelector('#view .page-desc') && document.querySelector('#view .page-desc').textContent.indexOf('当前员工：林可') >= 0, '销售员工我的考勤');
+      check(Store.canViewOwnAttendance() && !Store.canManageAttendance(), '销售员工只能查看本人考勤');
+      check(!document.querySelector('#view [data-act="tab"][data-tab="manage"]'), '普通员工不应看到考勤管理页签');
+      check(!document.querySelector('#view [data-act="new-attendance"]'), '普通员工不应看到登记考勤按钮');
+      check(!document.querySelector('#view [data-act="edit-attendance"]'), '普通员工不应看到编辑考勤按钮');
+      check(document.querySelector('#view').textContent.indexOf('UI考勤测试-已修改') >= 0, '员工端应看到最新修改记录');
+      check(!!document.querySelector('#sidebar-nav a[href="#/attendance"]'), '需考勤员工应看到考勤入口');
+      await logoutToLogin();
+      await loginAs('hr', '123456');
+      check(Store.canManageAttendance(), '行政专员岗位应拥有考勤管理权限');
+      await go('attendance');
+      check(!!document.querySelector('#view [data-act="tab"][data-tab="mine"]') && !!document.querySelector('#view [data-act="tab"][data-tab="manage"]'), '负责考勤岗位应同时看到我的考勤与考勤管理');
+      await waitFor(() => document.querySelector('#view [data-act="edit-attendance"][data-id="' + record.id + '"]'), '负责人编辑考勤按钮');
+      document.querySelector('#view [data-act="edit-attendance"][data-id="' + record.id + '"]').click();
+      modal = await waitFor(() => document.querySelector('.modal-overlay .modal'), '考勤编辑弹窗');
+      choose(modal.querySelector('select[name="status"]'), '出勤');
+      setInput(modal.querySelector('textarea[name="note"]'), 'UI考勤测试-负责人修改');
+      modal.querySelector('button[type="submit"]').click();
+      await waitFor(() => !document.querySelector('.modal-overlay') && record.status === '出勤' && record.note === 'UI考勤测试-负责人修改', '负责人修改考勤');
+      check(record.updatedBy === '吴桐', '修改人应为行政专员吴桐');
+      await waitFor(() => document.querySelector('#view').textContent.indexOf('UI考勤测试-负责人修改') >= 0, '负责人修改实时更新');
+      await waitFor(() => document.querySelector('#view [data-act="delete-attendance"][data-id="' + record.id + '"]'), '删除考勤按钮');
+      document.querySelector('#view [data-act="delete-attendance"][data-id="' + record.id + '"]').click();
+      const ok = await waitFor(() => document.querySelector('.modal-overlay [data-ok]'), '删除考勤确认');
+      ok.click();
+      await waitFor(() => !Store.data.attendance.some((x) => x.id === record.id) && !document.querySelector('.modal-overlay'), '删除测试考勤');
+      await logoutToLogin();
+      await loginAs('admin', '123456');
+    });
+
+    await step('工作台按岗位画像与数据范围展示', async () => {
+      await go('dashboard');
+      let view = document.querySelector('#view');
+      check(!!view.querySelector('[data-dashboard-template="executive"][data-dashboard-scope="company"]'), '管理员应看到经营总览 / 全公司');
+      check(view.textContent.indexOf('经营总览') >= 0 && view.textContent.indexOf('全公司') >= 0, '管理员工作台应显示岗位画像与数据范围');
+      check(view.textContent.indexOf('待我审批：') >= 0, '管理员工作台应显示待我审批');
+      await logoutToLogin();
+      await loginAs('sales', '123456');
+      await go('dashboard');
+      view = document.querySelector('#view');
+      check(Store.dashboardProfile().template === 'sales' && Store.dashboardProfile().scope === 'department', '销售经理应解析为销售 / 本部门');
+      check(!!view.querySelector('[data-dashboard-template="sales"][data-dashboard-scope="department"]'), '销售工作台应标识销售 / 本部门');
+      check(view.textContent.indexOf('销售经理') >= 0 && view.textContent.indexOf('本部门') >= 0, '销售工作台应展示岗位与数据范围');
+      check(view.textContent.indexOf('我发起的审批：') >= 0, '销售工作台应展示本人发起的审批');
+      check(view.textContent.indexOf('本月净利润') < 0 && view.textContent.indexOf('应付账款') < 0, '销售工作台不应展示财务经营指标');
+      check(view.textContent.indexOf('我的考勤') >= 0, '销售工作台应展示我的考勤');
+      await logoutToLogin();
+      await loginAs('warehouse', '123456');
+      await go('dashboard');
+      view = document.querySelector('#view');
+      check(Store.dashboardProfile().template === 'warehouse' && Store.dashboardProfile().scope === 'company', '仓储主管应解析为仓储物流 / 全公司');
+      check(!!view.querySelector('[data-dashboard-template="warehouse"][data-dashboard-scope="company"]'), '仓储工作台应标识仓储物流 / 全公司');
+      check(view.textContent.indexOf('库存预警') >= 0 && view.textContent.indexOf('待入库') >= 0, '仓储工作台应展示库存预警和待入库');
+      await logoutToLogin();
+      await loginAs('finance', '123456');
+      await go('dashboard');
+      view = document.querySelector('#view');
+      check(Store.dashboardProfile().template === 'finance' && Store.dashboardProfile().scope === 'company', '财务负责人应解析为财务 / 全公司');
+      check(!!view.querySelector('[data-dashboard-template="finance"][data-dashboard-scope="company"]'), '财务工作台应标识财务 / 全公司');
+      check(view.textContent.indexOf('应收') >= 0 && view.textContent.indexOf('应付') >= 0 && view.textContent.indexOf('本月净利润') >= 0, '财务工作台应展示应收应付与利润');
+      await logoutToLogin();
+      await loginAs('hr', '123456');
+      await go('dashboard');
+      view = document.querySelector('#view');
+      check(Store.dashboardProfile().template === 'hr' && Store.dashboardProfile().scope === 'company', '行政专员应解析为人事行政 / 全公司');
+      check(!!view.querySelector('[data-dashboard-template="hr"][data-dashboard-scope="company"]'), '人事工作台应标识人事行政 / 全公司');
+      check(view.textContent.indexOf('今日考勤未登记') >= 0 && view.textContent.indexOf('考勤异常') >= 0, '人事工作台应展示考勤异常');
+      await logoutToLogin();
+      await loginAs('admin', '123456');
     });
 
     await step('退出登录、角色权限隔离与重新登录', async () => {

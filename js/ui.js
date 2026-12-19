@@ -41,6 +41,7 @@
     arrowUp: '<path d="M12 19V5M5 12l7-7 7 7"/>',
     arrowDown: '<path d="M12 5v14M5 12l7 7 7-7"/>',
     eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+    eyeOff: '<path d="M3 3l18 18"/><path d="M10.6 5.1A10.8 10.8 0 0 1 12 5c6.5 0 10 7 10 7a18.3 18.3 0 0 1-3.1 4.2M6.5 6.8A18 18 0 0 0 2 12s3.5 7 10 7a10 10 0 0 0 4.1-.9"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
     print: '<path d="M6 9V3h12v6"/><rect x="6" y="14" width="12" height="7" rx="1"/><path d="M6 17H3v-6h18v6h-3"/>',
     lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
     mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',
@@ -80,6 +81,7 @@
     '待入库': 'amber', '已入库': 'blue', '待处理': 'amber', '处理中': 'blue', '已关闭': 'gray',
     '报价中': 'blue', '已转订单': 'green', '已失效': 'gray',
     '已下达': 'purple', '生产中': 'blue', '已完工': 'green',
+    '出勤': 'green', '迟到': 'amber', '请假': 'blue', '缺勤': 'red', '出差': 'purple', '加班': 'brand',
     '待审批': 'amber', '已通过': 'green', '已驳回': 'red',
     '待发放': 'amber', '已发放': 'green', '在职': 'green', '离职': 'gray', '启用': 'green', '停用': 'gray',
     '进行中': 'blue', '高': 'red', '中': 'amber', '低': 'gray', '正常': 'green', '预警': 'red', '未到期': 'green'
@@ -221,8 +223,12 @@
     } else if (type === 'textarea') {
       input = '<textarea class="textarea" id="' + id + '" name="' + field.name + '" rows="' + (field.rows || 3) + '" placeholder="' + util.esc(field.placeholder || '') + '"' + (field.required ? ' required' : '') + disabled + '>' + util.esc(value == null ? '' : value) + '</textarea>';
     } else {
+      const listId = id + '_list';
+      const hasList = Array.isArray(field.datalist) && field.datalist.length > 0;
+      const listAttr = hasList ? ' list="' + listId + '"' : '';
       const attrs = (type === 'number' ? ' step="' + (field.step || 'any') + '"' + (field.min != null ? ' min="' + field.min + '"' : '') + (field.max != null ? ' max="' + field.max + '"' : '') : '') + (field.placeholder ? ' placeholder="' + util.esc(field.placeholder) + '"' : '');
-      input = '<input class="input" type="' + type + '" id="' + id + '" name="' + field.name + '" value="' + util.esc(value == null ? '' : value) + '"' + attrs + (field.required ? ' required' : '') + disabled + '>';
+      input = '<input class="input" type="' + type + '" id="' + id + '" name="' + field.name + '" value="' + util.esc(value == null ? '' : value) + '"' + attrs + listAttr + (field.required ? ' required' : '') + disabled + '>';
+      if (hasList) input += '<datalist id="' + listId + '">' + field.datalist.map((v) => '<option value="' + util.esc(v) + '"></option>').join('') + '</datalist>';
     }
     return '<div class="field ' + (field.span === 'full' || type === 'textarea' ? 'full' : '') + '"><label for="' + id + '">' + label + '</label>' + input + help + '</div>';
   }

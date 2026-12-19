@@ -30,6 +30,38 @@ const lowCount = S.lowStock().length;
 ok(lowCount >= 3, 'seed has low stock alerts');
 ok(S.notifications().length > 0, 'seed has notifications');
 
+/* 组织架构 */
+ok(Array.isArray(S.data.departments) && S.data.departments.length === 11, 'seed has 11 departments');
+ok(Array.isArray(S.data.positions) && S.data.positions.length === 32, 'seed has 32 positions');
+ok(S.data.employees.every((e) => e.departmentId && e.positionId && e.level), 'employees are linked to departments/positions/levels');
+const legacyData = S.newCompanyData({ id: 'legacy', name: '历史账套' });
+legacyData.departments = undefined;
+legacyData.positions = undefined;
+legacyData.employees = [
+  { dept: '总经办', position: '总经理' },
+  { dept: '仓储部', position: '仓储主管' },
+  { dept: '新部门', position: '新岗位' }
+];
+S.ensureOrgData(legacyData);
+ok(legacyData.departments.length >= 11 && legacyData.positions.length >= 32, 'legacy data gets default org');
+eq(legacyData.employees[0].departmentId, 'dept_exec', 'legacy 总经办 mapped to 经营层');
+eq(legacyData.employees[0].positionId, 'pos_exec_gm', 'legacy 总经理 mapped');
+eq(legacyData.employees[1].departmentId, 'dept_wh', 'legacy 仓储部 mapped');
+eq(legacyData.employees[1].position, '仓储主管', 'legacy 仓储主管 mapped');
+ok(legacyData.employees[2].departmentId && legacyData.employees[2].positionId, 'unknown legacy org auto-created');
+
+/* 员工登录账号 */
+ok(S.meta.roles.some((r) => r.id === 'r_employee'), '普通员工 role exists');
+const adminUser = S.meta.users.find((u) => u.account === 'admin');
+ok(adminUser && adminUser.employeeId === 'e_chen', 'admin user linked to employee 陈晓枫');
+ok(S.data.employees.find((e) => e.id === 'e_chen').userId === 'u_admin', 'employee 陈晓枫 linked to user');
+ok(!S.userForEmployee(S.data.employees.find((e) => e.id === 'e_zhou')), '周远 has no login account initially');
+eq(S.defaultRoleForEmployee('dept_sales', 'pos_sales_rep'), 'r_sales', 'sales employee default role');
+eq(S.defaultRoleForEmployee('dept_fin', 'pos_fin_cashier'), 'r_finance', 'finance employee default role');
+eq(S.defaultRoleForEmployee('dept_prod', 'pos_prod_operator'), 'r_employee', 'operator default role');
+eq(S.defaultRoleForEmployee('dept_prod', 'pos_prod_manager'), 'r_warehouse', 'production manager default role');
+eq(S.defaultRoleForEmployee('dept_exec', 'pos_exec_gm'), 'r_admin', 'general manager default role');
+
 /* 权限隔离 */
 S.login('sales', '123456');
 ok(S.can('sales'), 'sales can access sales');
@@ -146,6 +178,134 @@ const ap = S.saveApproval({ title: '测试审批', type: '费用报销', amount:
 eq(ap.status, '待审批', 'approval created pending');
 S.decideApproval(ap.id, '已通过', '同意');
 eq(ap.status, '已通过', 'approval decided');
+assert.throws(() => S.saveApproval({ title: '自审测试', type: '费用报销', amount: 10, content: 'x', applicantId: 'u_admin', approverId: 'u_admin' }), /发起人不能同时作为审批人/);
+passed++;
+assert.throws(() => S.saveApproval({ title: '无审批人', type: '费用报销', amount: 10, content: 'x', applicantId: 'u_sales' }), /请选择审批人/);
+passed++;
+const apWrong = S.saveApproval({ title: '指定审批人测试', type: '费用报销', amount: 10, content: 'x', applicantId: 'u_sales', approverId: 'u_finance' });
+assert.throws(() => S.decideApproval(apWrong.id, '已通过', '同意'), /仅指定审批人可处理/);
+passed++;
+S.data.approvals = S.data.approvals.filter((a) => a.id !== apWrong.id);
+
+/* 员工登录账号 */
+const tempEmp = { id: 'emp_login_ut', code: 'E900', name: '登录测试员工', dept: '销售部', departmentId: 'dept_sales', positionId: 'pos_sales_rep', position: '销售员', level: '执行层', status: '在职' };
+S.data.employees.push(tempEmp);
+const tempUser = S.syncEmployeeLogin(tempEmp, { enabled: true, account: 'testlogin', password: 'test123', roleId: 'r_sales' });
+ok(!!tempUser && tempEmp.userId === tempUser.id && tempUser.employeeId === tempEmp.id, 'employee login created and linked');
+eq(tempUser.name, '登录测试员工', 'employee login name');
+S.login('E900', 'test123');
+eq(S.currentUser().account, 'testlogin', 'login by employee code');
+ok(S.can('sales') && !S.can('settings'), 'new employee role permissions');
+ok(!!S.currentUser().lastLoginAt, 'last login time recorded');
+S.login('TESTLOGIN', 'test123');
+eq(S.currentUser().account, 'testlogin', 'login account is case-insensitive');
+tempUser.status = '停用';
+assert.throws(() => S.login('testlogin', 'test123'), /停用/); passed++;
+tempUser.status = '启用';
+tempEmp.status = '离职';
+assert.throws(() => S.login('testlogin', 'test123'), /离职/); passed++;
+tempEmp.status = '在职';
+eq(S.syncEmployeeLogin(tempEmp, { enabled: false }).status, '停用', 'sync can disable employee login');
+S.syncEmployeeLogin(tempEmp, { enabled: true, account: 'testlogin2', password: 'test234', roleId: 'r_employee' });
+eq(tempUser.account, 'testlogin2', 'login account can be updated');
+eq(tempUser.password, 'test234', 'login password can be updated');
+eq(tempUser.roleId, 'r_employee', 'login role can be updated');
+S.login('testlogin2', 'test234');
+eq(S.currentUser().account, 'testlogin2', 'login with updated credentials');
+assert.throws(() => S.syncEmployeeLogin({ id: 'emp_login_x', code: 'E901', name: 'x', dept: '销售部', departmentId: 'dept_sales', positionId: 'pos_sales_rep', status: '在职' }, { enabled: true, account: 'admin', password: '123456', roleId: 'r_employee' }), /登录账号已存在/); passed++;
+assert.throws(() => S.syncEmployeeLogin({ id: 'emp_login_y', code: 'E902', name: 'y', dept: '销售部', departmentId: 'dept_sales', positionId: 'pos_sales_rep', status: '在职' }, { enabled: true, account: 'xuser', password: '123', roleId: 'r_employee' }), /至少 6 位/); passed++;
+S.login('admin', '123456');
+S.meta.users = S.meta.users.filter((u) => u.id !== tempUser.id);
+S.data.employees = S.data.employees.filter((e) => e.id !== tempEmp.id);
+S.save();
+
+/* 考勤 */
+const govPosition = S.data.positions.find((p) => p.id === 'pos_gov_director');
+ok(govPosition && govPosition.attendanceRequired === false, 'governance position is exempt from attendance');
+const operatorPosition = S.data.positions.find((p) => p.id === 'pos_prod_operator');
+ok(operatorPosition && operatorPosition.attendanceRequired === true, 'operator position requires attendance');
+const hrPosition = S.data.positions.find((p) => p.id === 'pos_hr_admin');
+ok(hrPosition && hrPosition.attendanceManager === true, 'HR admin position manages attendance');
+const productPosition = S.data.positions.find((p) => p.id === 'pos_prod_manager');
+ok(productPosition && productPosition.attendanceManager === false, 'production manager is not an attendance manager by default');
+ok(!S.attendanceRequiredForEmployee({ positionId: 'pos_gov_director' }), 'governance employee has no self attendance');
+ok(S.attendanceRequiredForEmployee({ positionId: 'pos_prod_operator' }), 'operator employee has self attendance');
+S.login('sales', '123456');
+ok(S.can('attendance') && S.canViewOwnAttendance() && !S.canManageAttendance(), 'sales can view own attendance only');
+S.login('hr', '123456');
+ok(S.canManageAttendance(), 'HR admin position can manage attendance');
+S.login('admin', '123456');
+ok(S.canManageAttendance(), 'admin can manage attendance');
+const attDate = util.monthDate(0, 20);
+const attRec = S.saveAttendance({ date: attDate, employeeId: 'e_lin', status: '迟到', overtimeHours: 1, note: '测试考勤' });
+ok(!!attRec && attRec.updatedBy === '陈晓枫' && !!attRec.updatedAt, 'attendance created with operator and time');
+S.saveAttendance({ date: attDate, employeeId: 'e_lin', status: '出差', overtimeHours: 0, note: '测试考勤修改' }, attRec.id);
+eq(attRec.status, '出差', 'attendance modified');
+eq(attRec.note, '测试考勤修改', 'attendance note modified');
+S.login('sales', '123456');
+assert.throws(() => S.saveAttendance({ date: attDate, employeeId: 'e_lin', status: '出勤' }), /没有考勤管理权限/); passed++;
+assert.throws(() => S.deleteAttendance(attRec.id), /没有考勤管理权限/); passed++;
+S.login('hr', '123456');
+S.saveAttendance({ date: attDate, employeeId: 'e_lin', status: '出勤', overtimeHours: 0, note: 'HR负责人修改' }, attRec.id);
+eq(attRec.status, '出勤', 'HR manager can modify attendance');
+eq(attRec.updatedBy, '吴桐', 'attendance update operator is HR');
+S.deleteAttendance(attRec.id);
+ok(!S.data.attendance.some((a) => a.id === attRec.id), 'attendance deleted by HR manager');
+S.login('admin', '123456');
+const syncKey = 'xiaofeng_erp_data_v1_' + S.currentCompanyId();
+const syncData = XF.storage.get(syncKey, null);
+syncData.attendance.push({ id: 'att_sync_test', date: '2099-01-01', employeeId: 'e_lin', status: '出勤', overtimeHours: 0, note: '跨标签页同步测试' });
+XF.storage.set(syncKey, syncData);
+ok(S.syncFromStorage() === true, 'syncFromStorage reloads current company data');
+ok(S.data.attendance.some((a) => a.id === 'att_sync_test'), 'syncFromStorage picks up attendance changes');
+S.data.attendance = S.data.attendance.filter((a) => a.id !== 'att_sync_test');
+S.save();
+
+/* 工作台画像与数据范围 */
+eq(S.DASHBOARD_TEMPLATES.length, 9, 'dashboard has 9 templates');
+eq(S.DASHBOARD_SCOPES.length, 3, 'dashboard has 3 data scopes');
+const posGm = S.data.positions.find((p) => p.id === 'pos_exec_gm');
+eq(posGm.dashboardTemplate, 'executive', 'CEO workbench template');
+eq(posGm.dashboardScope, 'company', 'CEO workbench scope');
+const posSalesMgr = S.data.positions.find((p) => p.id === 'pos_sales_manager');
+eq(posSalesMgr.dashboardTemplate, 'sales', 'sales manager workbench template');
+eq(posSalesMgr.dashboardScope, 'department', 'sales manager workbench scope');
+const posSalesRep = S.data.positions.find((p) => p.id === 'pos_sales_rep');
+eq(posSalesRep.dashboardScope, 'self', 'sales rep workbench scope');
+const posOperator = S.data.positions.find((p) => p.id === 'pos_prod_operator');
+eq(posOperator.dashboardTemplate, 'employee', 'operator workbench template');
+eq(posOperator.dashboardScope, 'self', 'operator workbench scope');
+const posWarehouse = S.data.positions.find((p) => p.id === 'pos_wh_supervisor');
+eq(posWarehouse.dashboardTemplate, 'warehouse', 'warehouse workbench template');
+eq(posWarehouse.dashboardScope, 'company', 'warehouse workbench scope');
+const posFinance = S.data.positions.find((p) => p.id === 'pos_fin_head');
+eq(posFinance.dashboardTemplate, 'finance', 'finance workbench template');
+eq(posFinance.dashboardScope, 'company', 'finance workbench scope');
+const posHr = S.data.positions.find((p) => p.id === 'pos_hr_admin');
+eq(posHr.dashboardTemplate, 'hr', 'HR workbench template');
+eq(posHr.dashboardScope, 'company', 'HR workbench scope');
+ok(S.data.salesOrders.some((o) => o.createdBy === '林可') && S.data.salesOrders.every((o) => o.createdBy !== '系统'), 'demo sales orders belong to sales');
+ok(S.data.purchaseOrders.some((o) => o.createdBy === '孙浩') && S.data.purchaseOrders.every((o) => o.createdBy !== '系统'), 'demo purchase orders belong to warehouse');
+ok(S.data.productionOrders.some((o) => o.createdBy === '周远') && S.data.productionOrders.every((o) => o.createdBy !== '系统'), 'demo production orders belong to production');
+S.logout(); S.login('sales', '123456');
+const salesProfile = S.dashboardProfile();
+eq(salesProfile.template, 'sales', 'sales login resolves sales template');
+eq(salesProfile.scope, 'department', 'sales manager resolves department scope');
+const salesScope = S.dashboardScopeContext();
+ok(!salesScope.all && salesScope.names.indexOf('林可') >= 0, 'sales manager scope includes sales employee');
+S.logout(); S.login('warehouse', '123456');
+eq(S.dashboardProfile().template, 'warehouse', 'warehouse login resolves warehouse template');
+ok(S.dashboardScopeContext().all, 'warehouse manager resolves company scope');
+S.logout(); S.login('finance', '123456');
+eq(S.dashboardProfile().template, 'finance', 'finance login resolves finance template');
+eq(S.dashboardProfile().scope, 'company', 'finance login resolves company scope');
+S.logout(); S.login('hr', '123456');
+eq(S.dashboardProfile().template, 'hr', 'HR login resolves HR template');
+eq(S.dashboardScopeContext().all, true, 'HR login resolves company scope');
+S.logout(); S.login('admin', '123456');
+eq(S.dashboardProfile().template, 'executive', 'admin login resolves executive template');
+ok(S.dashboardScopeContext().all, 'admin login resolves company scope');
+S.save();
 
 /* 报表与平衡 */
 const tb = S.trialBalance(util.startOfYear(util.todayStr()), util.todayStr());

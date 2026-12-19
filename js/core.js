@@ -2,7 +2,7 @@
 (function (root) {
   'use strict';
   const XF = root.XF = root.XF || {};
-  XF.version = '1.0.0';
+  XF.version = '1.1.1';
   XF.appName = '晓枫 ERP';
 
   XF.MODULES = [
@@ -13,6 +13,7 @@
     { id: 'production', name: '生产管理', icon: 'production', group: '业务运营' },
     { id: 'finance', name: '财务会计', icon: 'finance', group: '财务与人事' },
     { id: 'hr', name: '人事工资', icon: 'hr', group: '财务与人事' },
+    { id: 'attendance', name: '考勤', icon: 'clock', group: '财务与人事', personal: true },
     { id: 'oa', name: '协同办公', icon: 'oa', group: '协同' },
     { id: 'reports', name: '报表中心', icon: 'reports', group: '分析' },
     { id: 'master', name: '基础资料', icon: 'master', group: '系统' },

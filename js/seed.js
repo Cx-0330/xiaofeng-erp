@@ -65,12 +65,12 @@
         { id: P.adapter, code: 'GD-3002', name: '电源适配器', spec: '5V/2A 白色', type: '商品', category: '智能配件', unit: '个', barcode: '6971000003002', purchasePrice: 30, salePrice: 55, cost: 30, safetyStock: 80, status: '启用', note: '外采贸易商品', createdAt: util.nowStr() }
       );
       data.employees.push(
-        { id: E.chen, code: 'E001', name: '陈晓枫', dept: '总经办', position: '总经理', phone: '13800001001', email: 'chen@xiaofeng.example', hireDate: '2022-03-01', baseSalary: 22000, allowance: 1500, status: '在职', note: '', createdAt: util.nowStr() },
-        { id: E.lin, code: 'E002', name: '林可', dept: '销售部', position: '销售经理', phone: '13800001002', email: 'lin@xiaofeng.example', hireDate: '2022-06-15', baseSalary: 9000, allowance: 800, status: '在职', note: '', createdAt: util.nowStr() },
-        { id: E.zhou, code: 'E003', name: '周远', dept: '生产部', position: '生产主管', phone: '13800001003', email: 'zhou@xiaofeng.example', hireDate: '2022-08-01', baseSalary: 9000, allowance: 800, status: '在职', note: '', createdAt: util.nowStr() },
-        { id: E.zhao, code: 'E004', name: '赵敏', dept: '财务部', position: '财务主管', phone: '13800001004', email: 'zhao@xiaofeng.example', hireDate: '2023-01-10', baseSalary: 8000, allowance: 600, status: '在职', note: '', createdAt: util.nowStr() },
-        { id: E.sun, code: 'E005', name: '孙浩', dept: '仓储部', position: '仓储主管', phone: '13800001005', email: 'sun@xiaofeng.example', hireDate: '2023-04-20', baseSalary: 7000, allowance: 500, status: '在职', note: '', createdAt: util.nowStr() },
-        { id: E.wu, code: 'E006', name: '吴桐', dept: '人事行政部', position: '行政专员', phone: '13800001006', email: 'wu@xiaofeng.example', hireDate: '2024-02-26', baseSalary: 6000, allowance: 400, status: '在职', note: '', createdAt: util.nowStr() }
+        { id: E.chen, code: 'E001', name: '陈晓枫', departmentId: 'dept_exec', positionId: 'pos_exec_gm', dept: '经营层', position: '总经理（厂长）', level: '经营层', phone: '13800001001', email: 'chen@xiaofeng.example', hireDate: '2022-03-01', baseSalary: 22000, allowance: 1500, status: '在职', note: '', createdAt: util.nowStr() },
+        { id: E.lin, code: 'E002', name: '林可', departmentId: 'dept_sales', positionId: 'pos_sales_manager', dept: '销售部', position: '销售经理', level: '部门负责人', phone: '13800001002', email: 'lin@xiaofeng.example', hireDate: '2022-06-15', baseSalary: 9000, allowance: 800, status: '在职', note: '', createdAt: util.nowStr() },
+        { id: E.zhou, code: 'E003', name: '周远', departmentId: 'dept_prod', positionId: 'pos_prod_manager', dept: '生产部', position: '厂长/生产经理', level: '部门负责人', phone: '13800001003', email: 'zhou@xiaofeng.example', hireDate: '2022-08-01', baseSalary: 9000, allowance: 800, status: '在职', note: '', createdAt: util.nowStr() },
+        { id: E.zhao, code: 'E004', name: '赵敏', departmentId: 'dept_fin', positionId: 'pos_fin_head', dept: '财务部', position: '财务负责人', level: '部门负责人', phone: '13800001004', email: 'zhao@xiaofeng.example', hireDate: '2023-01-10', baseSalary: 8000, allowance: 600, status: '在职', note: '', createdAt: util.nowStr() },
+        { id: E.sun, code: 'E005', name: '孙浩', departmentId: 'dept_wh', positionId: 'pos_wh_supervisor', dept: '仓储物流部', position: '仓储主管', level: '主管', phone: '13800001005', email: 'sun@xiaofeng.example', hireDate: '2023-04-20', baseSalary: 7000, allowance: 500, status: '在职', note: '', createdAt: util.nowStr() },
+        { id: E.wu, code: 'E006', name: '吴桐', departmentId: 'dept_hr', positionId: 'pos_hr_admin', dept: '行政人事部', position: '行政专员', level: '执行层', phone: '13800001006', email: 'wu@xiaofeng.example', hireDate: '2024-02-26', baseSalary: 6000, allowance: 400, status: '在职', note: '', createdAt: util.nowStr() }
       );
 
       /* BOM */
@@ -265,6 +265,7 @@
       this.saveAfterSales({ customerId: C.tiancheng, productId: P.g2, date: util.addDays(today, -2), issue: '网关 G2 配网后偶发离线', status: '待处理', assigneeId: 'u_sales', note: '待技术支持远程排查' });
       this.saveAfterSales({ customerId: C.yunhai, productId: P.sensor, date: util.addDays(today, -12), issue: '传感器读数漂移', status: '已完成', assigneeId: 'u_warehouse', note: '已完成校准并出具检测报告' });
 
+      this.normalizeDemoOwnership(data, { force: true });
       this.log('初始化演示账套', '已生成 6 个月经营数据、生产与财务演示单据');
     } finally {
       this._seeding = prevSeeding;
