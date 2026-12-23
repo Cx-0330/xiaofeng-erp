@@ -5,6 +5,7 @@
   const util = XF.util;
   const META_KEY = 'xiaofeng_erp_meta_v1';
   const DATA_PREFIX = 'xiaofeng_erp_data_v1_';
+  const NOTIFY_READ_PREFIX = 'xiaofeng_erp_notify_read_v1_';
   const DEMO_ID = 'demo';
 
   const ACCOUNT_DEFS = [
@@ -227,6 +228,8 @@
   const Store = {
     meta: null,
     data: null,
+    companyData: {},
+    remoteMode: false,
     _seeding: false,
 
     /* ---------------- 组织架构兼容与迁移 ---------------- */
@@ -339,6 +342,15 @@
     employeeForUser(user) {
       if (!user || !this.data || !Array.isArray(this.data.employees)) return null;
       return this.data.employees.find((e) => e.userId === user.id || (user.employeeId && e.id === user.employeeId)) || null;
+    },
+    pruneOrphanEmployeeAccounts() {
+      if (!this.meta || !Array.isArray(this.meta.users)) return 0;
+      const before = this.meta.users.length;
+      this.meta.users = this.meta.users.filter((u) => !(u.employeeId === '' && u.status === '停用'));
+      if (this.meta.currentUserId && !this.meta.users.some((u) => u.id === this.meta.currentUserId)) {
+        this.meta.currentUserId = null;
+      }
+      return before - this.meta.users.length;
     },
     linkEmployeeUsers() {
       if (!this.meta || !this.data || !Array.isArray(this.data.employees)) return;
@@ -511,6 +523,50 @@
       }
       this.ensureOrgData(data);
       this.data = data;
+      this.pruneOrphanEmployeeAccounts();
+      this.linkEmployeeUsers();
+      this.save();
+      return this.data;
+    },
+
+    /* 数据库版：从服务端会话/账套加载数据 */
+    initRemote() {
+      this.remoteMode = true;
+      this.meta = null;
+      this.data = null;
+      this.companyData = {};
+      if (!XF.api) throw new Error('数据库接口尚未加载');
+      const boot = XF.api.bootstrap();
+      if (!boot || !boot.authenticated || !boot.meta) return null;
+      return this.applyBootstrap(boot);
+    },
+
+    applyBootstrap(boot) {
+      if (!boot || !boot.meta || !Array.isArray(boot.meta.companies)) throw new Error('服务端返回的数据格式不正确');
+      this.remoteMode = true;
+      this.meta = boot.meta;
+      this.companyData = boot.companyData && typeof boot.companyData === 'object' ? boot.companyData : {};
+      this.ensureBaseRoles();
+      if (this.meta.users) this.meta.users.forEach((u) => { if (Object.prototype.hasOwnProperty.call(DEPT_ALIASES, u.dept)) u.dept = DEPT_ALIASES[u.dept]; });
+      let cid = this.meta.currentCompanyId;
+      if (!cid || !this.meta.companies.some((c) => c.id === cid)) {
+        cid = this.meta.companies[0] ? this.meta.companies[0].id : null;
+        this.meta.currentCompanyId = cid;
+      }
+      if (!cid) throw new Error('当前没有可用的公司账套');
+      let data = this.companyData[cid];
+      if (!data) {
+        if (cid === DEMO_ID) {
+          data = this.createDemoData();
+        } else {
+          const comp = this.meta.companies.find((c) => c.id === cid) || { id: cid, name: '未命名公司' };
+          data = newCompanyData(comp);
+        }
+        this.companyData[cid] = data;
+      }
+      this.ensureOrgData(data);
+      this.data = data;
+      this.pruneOrphanEmployeeAccounts();
       this.linkEmployeeUsers();
       this.save();
       return this.data;
@@ -518,6 +574,13 @@
 
     save() {
       if (this._seeding) return;
+      if (this.remoteMode) {
+        if (!this.meta) return;
+        if (this.data && this.data.company) this.companyData[this.data.company.id] = this.data;
+        const result = XF.api.saveState(this.meta, this.companyData);
+        if (result && result.meta) this.meta = result.meta;
+        return;
+      }
       if (this.meta) XF.storage.set(META_KEY, this.meta);
       if (this.data && this.data.company) XF.storage.set(DATA_PREFIX + this.data.company.id, this.data);
     },
@@ -556,6 +619,10 @@
       return role.modules.indexOf('*') >= 0 || role.modules.indexOf(moduleId) >= 0;
     },
     login(account, password) {
+      if (this.remoteMode) {
+        const boot = XF.api.login(String(account || '').trim(), String(password || ''));
+        return this.applyBootstrap(boot) && this.currentUser();
+      }
       const input = String(account || '').trim();
       const lower = input.toLowerCase();
       let u = this.meta.users.find((x) => String(x.account || '').trim().toLowerCase() === lower);
@@ -576,6 +643,13 @@
       return u;
     },
     logout() {
+      if (this.remoteMode) {
+        try { XF.api.logout(); } catch (e) { /* 清理本地状态 */ }
+        this.meta = null;
+        this.data = null;
+        this.companyData = {};
+        return;
+      }
       if (this.meta) this.meta.currentUserId = null;
       this.save();
     },
@@ -599,6 +673,11 @@
       const comp = { id: util.uid('co'), name: n, createdAt: util.nowStr() };
       this.meta.companies.push(comp);
       const data = newCompanyData(comp);
+      if (this.remoteMode) {
+        this.companyData[comp.id] = data;
+        this.save();
+        return comp;
+      }
       XF.storage.set(DATA_PREFIX + comp.id, data);
       this.save();
       return comp;
@@ -607,11 +686,21 @@
       if (!this.meta.companies.some((c) => c.id === id)) throw new Error('公司不存在');
       this.save();
       this.meta.currentCompanyId = id;
-      let data = XF.storage.get(DATA_PREFIX + id, null);
-      if (!data) {
-        const comp = this.meta.companies.find((c) => c.id === id);
-        data = newCompanyData(comp);
-        XF.storage.set(DATA_PREFIX + id, data);
+      let data;
+      if (this.remoteMode) {
+        data = this.companyData[id];
+        if (!data) {
+          const comp = this.meta.companies.find((c) => c.id === id);
+          data = newCompanyData(comp);
+          this.companyData[id] = data;
+        }
+      } else {
+        data = XF.storage.get(DATA_PREFIX + id, null);
+        if (!data) {
+          const comp = this.meta.companies.find((c) => c.id === id);
+          data = newCompanyData(comp);
+          XF.storage.set(DATA_PREFIX + id, data);
+        }
       }
       this.ensureOrgData(data);
       this.data = data;
@@ -628,6 +717,11 @@
       }
       this.meta.currentCompanyId = DEMO_ID;
       const data = this.createDemoData();
+      if (this.remoteMode) {
+        this.companyData[DEMO_ID] = data;
+      } else {
+        XF.storage.set(DATA_PREFIX + DEMO_ID, data);
+      }
       this.data = data;
       this.linkEmployeeUsers();
       this.save();
@@ -636,11 +730,28 @@
     exportAll() {
       const out = { app: 'xiaofeng-erp', version: XF.version, exportedAt: util.nowStr(), meta: util.clone(this.meta), data: {} };
       this.meta.companies.forEach((c) => {
-        const d = XF.storage.get(DATA_PREFIX + c.id, null);
+        const d = this.remoteMode ? this.companyData[c.id] : XF.storage.get(DATA_PREFIX + c.id, null);
         if (d) out.data[c.id] = d;
       });
       if (this.data && this.data.company) out.data[this.data.company.id] = util.clone(this.data);
       return out;
+    },
+    legacyLocalData() {
+      const meta = XF.storage.get(META_KEY, null);
+      if (!meta || !Array.isArray(meta.companies) || !Array.isArray(meta.roles) || !Array.isArray(meta.users)) return null;
+      const data = {};
+      meta.companies.forEach((c) => {
+        const d = XF.storage.get(DATA_PREFIX + c.id, null);
+        if (d) data[c.id] = d;
+      });
+      if (!Object.keys(data).length) return null;
+      return { app: 'xiaofeng-erp', version: XF.version, exportedAt: util.nowStr(), meta: meta, data: data };
+    },
+    clearLegacyLocalData() {
+      const meta = XF.storage.get(META_KEY, null);
+      const keys = [META_KEY];
+      if (meta && Array.isArray(meta.companies)) meta.companies.forEach((c) => keys.push(DATA_PREFIX + c.id));
+      keys.forEach((k) => XF.storage.remove(k));
     },
     importAll(payload) {
       if (!payload || payload.app !== 'xiaofeng-erp' || !payload.meta || !payload.data) {
@@ -649,6 +760,32 @@
       const meta = util.clone(payload.meta);
       if (!Array.isArray(meta.users) || !Array.isArray(meta.roles) || !Array.isArray(meta.companies)) {
         throw new Error('备份文件缺少必要数据');
+      }
+      if (this.remoteMode) {
+        const currentUserId = this.meta ? this.meta.currentUserId : null;
+        if (currentUserId) meta.currentUserId = currentUserId;
+        if (currentUserId && !meta.users.some((u) => u.id === currentUserId)) {
+          throw new Error('备份文件中没有当前登录用户，无法导入');
+        }
+        this.meta = meta;
+        this.ensureBaseRoles();
+        this.meta.currentCompanyId = meta.currentCompanyId || (meta.companies[0] && meta.companies[0].id);
+        this.companyData = {};
+        Object.keys(payload.data).forEach((cid) => {
+          if (!payload.data[cid]) return;
+          this.ensureOrgData(payload.data[cid]);
+          this.companyData[cid] = payload.data[cid];
+        });
+        this.data = this.companyData[this.meta.currentCompanyId];
+        if (!this.data) {
+          const comp = meta.companies.find((c) => c.id === this.meta.currentCompanyId) || meta.companies[0];
+          this.meta.currentCompanyId = comp.id;
+          this.data = newCompanyData(comp);
+          this.companyData[comp.id] = this.data;
+        }
+        this.linkEmployeeUsers();
+        this.save();
+        return this.data;
       }
       meta.currentUserId = null;
       XF.storage.set(META_KEY, meta);
@@ -1916,15 +2053,52 @@
         return r;
       });
     },
+    notificationReadKey() {
+      const user = this.currentUser();
+      const companyId = this.currentCompanyId();
+      return user && companyId ? NOTIFY_READ_PREFIX + companyId + '_' + user.id : null;
+    },
+    notificationReadIds() {
+      const key = this.notificationReadKey();
+      if (!key) return new Set();
+      const stored = XF.storage.get(key, []);
+      return new Set(Array.isArray(stored) ? stored : []);
+    },
+    markNotificationsRead(ids) {
+      const key = this.notificationReadKey();
+      if (!key) return false;
+      const read = this.notificationReadIds();
+      let changed = false;
+      (ids || []).forEach((id) => {
+        if (id && !read.has(id)) {
+          read.add(id);
+          changed = true;
+        }
+      });
+      if (changed) XF.storage.set(key, Array.from(read));
+      return changed;
+    },
+    pruneNotificationReads(activeIds) {
+      const key = this.notificationReadKey();
+      if (!key) return false;
+      const read = this.notificationReadIds();
+      const active = new Set(Array.isArray(activeIds) ? activeIds : []);
+      const kept = Array.from(read).filter((id) => active.has(id));
+      if (kept.length === read.size) return false;
+      XF.storage.set(key, kept);
+      return true;
+    },
     notifications() {
       const out = [];
-      this.lowStock().forEach((r) => out.push({ type: '库存预警', tone: 'red', title: r.product.name + ' 库存不足', text: '现有 ' + r.stock + ' ' + (r.product.unit || '') + '，安全库存 ' + r.safety + '，缺口 ' + r.shortage, module: 'inventory' }));
-      this.arRows().filter((r) => r.overdueDays > 0).forEach((r) => out.push({ type: '应收逾期', tone: 'amber', title: (r.customer ? r.customer.name : '客户') + ' 应收账款逾期', text: '订单 ' + r.order.no + ' 逾期 ' + r.overdueDays + ' 天，未收 ' + util.fmtMoney(r.outstanding), module: 'finance' }));
-      this.data.approvals.filter((a) => a.status === '待审批').forEach((a) => out.push({ type: '待审批', tone: 'blue', title: a.title, text: (a.type || '审批') + ' · ' + (a.applicantId ? this.userName(a.applicantId) : '') + ' 提交', module: 'oa' }));
-      this.data.salesOrders.filter((o) => o.status === '待发货').forEach((o) => out.push({ type: '待发货', tone: 'brand', title: o.no + ' 待发货', text: (this.customer(o.customerId) ? this.customer(o.customerId).name : '') + ' · ' + util.fmtMoney(o.total), module: 'sales' }));
-      this.data.purchaseOrders.filter((o) => o.status === '待入库').forEach((o) => out.push({ type: '待入库', tone: 'purple', title: o.no + ' 待入库', text: (this.supplier(o.supplierId) ? this.supplier(o.supplierId).name : '') + ' · ' + util.fmtMoney(o.total), module: 'purchase' }));
-      this.data.productionOrders.filter((o) => (o.status === '已下达' || o.status === '生产中') && o.dueDate && o.dueDate < util.todayStr()).forEach((o) => out.push({ type: '生产逾期', tone: 'red', title: o.no + ' 生产逾期', text: this.nameOf('product', o.productId) + ' × ' + o.qty + ' · 计划 ' + o.dueDate, module: 'production' }));
-      this.data.payrolls.filter((p) => p.status === '待发放' && p.month <= util.todayStr().slice(0, 7)).forEach((p) => out.push({ type: '待发工资', tone: 'green', title: p.month + ' 工资待发放', text: p.employeeName + ' · 实发 ' + util.fmtMoney(p.net), module: 'hr' }));
+      this.lowStock().forEach((r) => out.push({ id: 'stock:' + r.product.id, type: '库存预警', tone: 'red', title: r.product.name + ' 库存不足', text: '现有 ' + r.stock + ' ' + (r.product.unit || '') + '，安全库存 ' + r.safety + '，缺口 ' + r.shortage, module: 'inventory' }));
+      this.arRows().filter((r) => r.overdueDays > 0).forEach((r) => out.push({ id: 'ar:' + r.order.id, type: '应收逾期', tone: 'amber', title: (r.customer ? r.customer.name : '客户') + ' 应收账款逾期', text: '订单 ' + r.order.no + ' 逾期 ' + r.overdueDays + ' 天，未收 ' + util.fmtMoney(r.outstanding), module: 'finance' }));
+      this.data.approvals.filter((a) => a.status === '待审批').forEach((a) => out.push({ id: 'approval:' + a.id, type: '待审批', tone: 'blue', title: a.title, text: (a.type || '审批') + ' · ' + (a.applicantId ? this.userName(a.applicantId) : '') + ' 提交', module: 'oa' }));
+      this.data.salesOrders.filter((o) => o.status === '待发货').forEach((o) => out.push({ id: 'sales:' + o.id, type: '待发货', tone: 'brand', title: o.no + ' 待发货', text: (this.customer(o.customerId) ? this.customer(o.customerId).name : '') + ' · ' + util.fmtMoney(o.total), module: 'sales' }));
+      this.data.purchaseOrders.filter((o) => o.status === '待入库').forEach((o) => out.push({ id: 'purchase:' + o.id, type: '待入库', tone: 'purple', title: o.no + ' 待入库', text: (this.supplier(o.supplierId) ? this.supplier(o.supplierId).name : '') + ' · ' + util.fmtMoney(o.total), module: 'purchase' }));
+      this.data.productionOrders.filter((o) => (o.status === '已下达' || o.status === '生产中') && o.dueDate && o.dueDate < util.todayStr()).forEach((o) => out.push({ id: 'production:' + o.id, type: '生产逾期', tone: 'red', title: o.no + ' 生产逾期', text: this.nameOf('product', o.productId) + ' × ' + o.qty + ' · 计划 ' + o.dueDate, module: 'production' }));
+      this.data.payrolls.filter((p) => p.status === '待发放' && p.month <= util.todayStr().slice(0, 7)).forEach((p) => out.push({ id: 'payroll:' + p.id, type: '待发工资', tone: 'green', title: p.month + ' 工资待发放', text: p.employeeName + ' · 实发 ' + util.fmtMoney(p.net), module: 'hr' }));
+      const read = this.notificationReadIds();
+      out.forEach((n) => { n.read = read.has(n.id); });
       return out;
     }
   };

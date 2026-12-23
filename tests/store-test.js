@@ -10,6 +10,28 @@ let passed = 0;
 function ok(cond, msg) { assert.ok(cond, msg); passed++; }
 function eq(a, b, msg) { assert.strictEqual(a, b, msg); passed++; }
 function approx(a, b, msg, eps) { assert.ok(Math.abs(a - b) < (eps || 0.02), (msg || '') + ' expected ' + b + ' got ' + a); passed++; }
+/* 员工联系方式校验规则 */
+ok(util.isMobile('13800001001'), 'valid 11-digit mobile');
+ok(util.isMobile('19912345678'), 'valid mobile prefix 199');
+ok(!util.isMobile('12800001001'), 'invalid mobile prefix');
+ok(!util.isMobile('1380000100'), 'mobile too short');
+ok(!util.isMobile('138000010011'), 'mobile too long');
+ok(!util.isMobile('1380000100a'), 'mobile with letter');
+ok(!util.isMobile(''), 'empty mobile is not a valid mobile value');
+ok(util.isEmail('chen@xiaofeng.example'), 'valid employee email');
+ok(util.isEmail('first.last+tag@example.com'), 'valid email with dot and plus');
+ok(!util.isEmail('chen@xiaofeng'), 'email without tld');
+ok(!util.isEmail('chen@xiaofeng.'), 'email ending with dot');
+ok(!util.isEmail('chen@xiaofeng..example'), 'email with consecutive domain dots');
+ok(!util.isEmail('chen..x@example.com'), 'email with consecutive local dots');
+ok(!util.isEmail(''), 'empty email is not a valid email value');
+ok(!util.isEmail('a'.repeat(95) + '@example.com'), 'email over length limit');
+
+/* 员工工号排序：先按首字母，再按后面的数字 */
+const codeOrder = ['E010', 'A002', 'E002', 'B001', 'A010', 'e001', 'Z999'];
+eq(codeOrder.slice().sort(util.compareEmployeeCode).join(','), 'A002,A010,B001,e001,E002,E010,Z999', 'employee codes sort by letter then number');
+eq(['E100', 'E20', 'E003'].sort(util.compareEmployeeCode).join(','), 'E003,E20,E100', 'employee code numbers compare numerically');
+
 function checkJournals() {
   S.data.journals.forEach((j) => {
     const d = util.round2(j.lines.reduce((s, l) => s + l.debit, 0));
@@ -61,6 +83,16 @@ eq(S.defaultRoleForEmployee('dept_fin', 'pos_fin_cashier'), 'r_finance', 'financ
 eq(S.defaultRoleForEmployee('dept_prod', 'pos_prod_operator'), 'r_employee', 'operator default role');
 eq(S.defaultRoleForEmployee('dept_prod', 'pos_prod_manager'), 'r_warehouse', 'production manager default role');
 eq(S.defaultRoleForEmployee('dept_exec', 'pos_exec_gm'), 'r_admin', 'general manager default role');
+
+/* 删除员工后的孤儿账号清理 */
+const usersBeforePrune = S.meta.users.length;
+S.meta.users.push({ id: 'u_orphan_test', name: '孤儿账号', account: 'orphan_test', password: '123456', roleId: 'r_employee', status: '停用', employeeId: '', dept: '' });
+S.meta.users.push({ id: 'u_disabled_linked_test', name: '停用但仍关联员工的账号', account: 'disabled_linked', password: '123456', roleId: 'r_employee', status: '停用', employeeId: 'e_lin', dept: '销售部' });
+ok(S.pruneOrphanEmployeeAccounts() >= 1, 'orphan employee account is pruned');
+ok(!S.meta.users.some((u) => u.id === 'u_orphan_test'), 'pruned orphan account is removed');
+ok(S.meta.users.some((u) => u.id === 'u_disabled_linked_test'), 'disabled account still linked to an employee is kept');
+S.meta.users = S.meta.users.filter((u) => u.id !== 'u_disabled_linked_test');
+eq(S.meta.users.length, usersBeforePrune, 'meta users restored after prune test');
 
 /* 权限隔离 */
 S.login('sales', '123456');

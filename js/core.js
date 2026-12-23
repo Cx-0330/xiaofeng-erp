@@ -2,7 +2,7 @@
 (function (root) {
   'use strict';
   const XF = root.XF = root.XF || {};
-  XF.version = '1.1.1';
+  XF.version = '2.0.0';
   XF.appName = '晓枫 ERP';
 
   XF.MODULES = [
@@ -24,6 +24,17 @@
   XF.ATTENDANCE_STATUS = ['出勤', '迟到', '请假', '缺勤', '出差', '加班'];
   XF.APPROVAL_TYPES = ['采购申请', '费用报销', '请假申请', '用印申请', '合同审批', '其他'];
   XF.EXPENSE_CATEGORIES = ['房租物业', '水电通讯', '差旅交通', '办公耗材', '市场推广', '业务招待', '其他'];
+
+  const CONTACT_RULES = {
+    phoneLength: 11,
+    phonePattern: '1[3-9][0-9]{9}',
+    emailMinLength: 6,
+    emailMaxLength: 100,
+    emailPattern: '[A-Za-z0-9_%+\\-]+(?:\\.[A-Za-z0-9_%+\\-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9\\-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z]{2,}'
+  };
+  XF.CONTACT_RULES = CONTACT_RULES;
+  const PHONE_RE = new RegExp('^' + CONTACT_RULES.phonePattern + '$');
+  const EMAIL_RE = new RegExp('^' + CONTACT_RULES.emailPattern + '$');
 
   const util = {
     uid(prefix) {
@@ -152,6 +163,27 @@
     uniq(arr) { return Array.from(new Set(arr || [])); },
     initials(name) { return String(name || '?').trim().slice(0, 1).toUpperCase(); },
     escapeRegExp(s) { return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); },
+    isMobile(value) { return PHONE_RE.test(String(value == null ? '' : value).trim()); },
+    isEmail(value) {
+      const s = String(value == null ? '' : value).trim();
+      return s.length >= CONTACT_RULES.emailMinLength && s.length <= CONTACT_RULES.emailMaxLength && EMAIL_RE.test(s);
+    },
+    compareEmployeeCode(a, b) {
+      const parse = (value) => {
+        const s = String(value == null ? '' : value).trim();
+        const letterMatch = s.match(/^[A-Za-z]/);
+        const numberMatch = s.slice(1).match(/\d+/);
+        return {
+          letter: letterMatch ? letterMatch[0].toUpperCase() : '~',
+          number: numberMatch ? parseInt(numberMatch[0], 10) : Number.MAX_SAFE_INTEGER,
+          raw: s
+        };
+      };
+      const pa = parse(a), pb = parse(b);
+      if (pa.letter !== pb.letter) return pa.letter < pb.letter ? -1 : 1;
+      if (pa.number !== pb.number) return pa.number - pb.number;
+      return pa.raw.localeCompare(pb.raw, 'en');
+    },
     nextCode(prefix, items, digits, field) {
       const key = field || 'code';
       let max = 0;

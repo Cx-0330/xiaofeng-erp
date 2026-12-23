@@ -117,7 +117,7 @@
 
   /* ---------- 公司 / 账套 ---------- */
   function companyCounts(id) {
-    const d = id === Store.currentCompanyId() ? Store.data : XF.storage.get(DATA_PREFIX + id, null);
+    const d = id === Store.currentCompanyId() ? Store.data : (Store.remoteMode ? Store.companyData[id] : XF.storage.get(DATA_PREFIX + id, null));
     if (!d) return '—';
     return '客户 ' + (d.customers || []).length + ' · 商品 ' + (d.products || []).length + ' · 销售单 ' + (d.salesOrders || []).length + ' · 凭证 ' + (d.journals || []).length;
   }
@@ -204,7 +204,7 @@
             '<div class="full"><span>地址</span><b>' + util.esc(c.address || '—') + '</b></div>' +
             '<div><span>创建时间</span><b>' + util.esc(c.createdAt || '—') + '</b></div><div><span>当前登录</span><b>' + util.esc(me ? me.name + '（' + roleLabel(me.roleId) + '）' : '—') + '</b></div>' +
             '</div>' }) +
-          ui.card({ title: '账套说明', body: '<div class="info-list"><div><b>会计准则</b><span>内置标准会计科目、凭证、账簿与三大报表。</span></div><div><b>业务范围</b><span>销售、采购、库存、生产、财务、人事、协同办公。</span></div><div><b>数据存储</b><span>数据保存在当前浏览器 localStorage 中；可在「数据备份」中导出 JSON 备份。</span></div><div><b>权限模型</b><span>按角色控制模块访问，可在「角色权限」中自定义。</span></div></div>' }) +
+          ui.card({ title: '账套说明', body: '<div class="info-list"><div><b>会计准则</b><span>内置标准会计科目、凭证、账簿与三大报表。</span></div><div><b>业务范围</b><span>销售、采购、库存、生产、财务、人事、协同办公。</span></div><div><b>数据存储</b><span>业务数据通过后端 API 写入 MySQL 数据库；可在「数据备份」中导出 JSON 备份。</span></div><div><b>权限模型</b><span>按角色控制模块访问，可在「角色权限」中自定义。</span></div></div>' }) +
           '</div>';
       } else if (state.tab === 'users') {
         const rows = Store.meta.users.map((u) => ({ u, emp: Store.employeeForUser(u), attrs: searchAttrs([u.name, u.account, roleLabel(u.roleId), u.dept, u.status, u.lastLoginAt || '', (Store.employeeForUser(u) || {}).name || ''], u.status) }));
@@ -237,12 +237,16 @@
         ];
         content = ui.card({ body: ui.toolbar(ui.filterInput('settings-companies-table', '搜索公司 / 账套名称…') + '<span class="spacer"></span><button class="btn" data-act="export-companies">' + ui.icon('download') + '导出</button>') + ui.table({ id: 'settings-companies-table', columns, rows, rowAttrs: (x) => x.attrs, empty: '暂无账套' }) + '<div class="report-note">切换账套会加载该公司的独立业务数据；用户与角色为全局共享。</div>' });
       } else if (state.tab === 'data') {
+        const legacyCard = Store.remoteMode
+          ? ui.card({ body: '<div class="setting-card"><div class="setting-icon tone-green">' + ui.icon('upload') + '</div><h3>导入旧版浏览器数据</h3><p>如果当前浏览器仍保留着数据库改造前的 localStorage 数据，可手动迁移到 MySQL；导入成功后旧浏览器数据会自动清除。</p><button class="btn" data-act="import-legacy">' + ui.icon('upload') + '导入旧版数据</button></div>' })
+          : '';
         content = '<div class="settings-grid">' +
           ui.card({ body: '<div class="setting-card"><div class="setting-icon tone-blue">' + ui.icon('download') + '</div><h3>导出全部数据</h3><p>导出所有账套、用户、角色与业务数据的 JSON 备份，可用于迁移或存档。</p><button class="btn btn-primary" data-act="export-backup">' + ui.icon('download') + '导出备份</button></div>' }) +
           ui.card({ body: '<div class="setting-card"><div class="setting-icon tone-amber">' + ui.icon('upload') + '</div><h3>从备份恢复</h3><p>选择此前导出的 JSON 备份文件，覆盖当前全部数据。恢复后需要重新登录。</p><button class="btn" data-act="import-backup">' + ui.icon('upload') + '恢复备份</button></div>' }) +
           ui.card({ body: '<div class="setting-card"><div class="setting-icon tone-red">' + ui.icon('refresh') + '</div><h3>重置演示数据</h3><p>重新生成演示账套的 6 个月经营数据；不影响其他账套与账号。</p><button class="btn btn-danger" data-act="reset-demo">' + ui.icon('refresh') + '重置演示数据</button></div>' }) +
+          legacyCard +
           '</div>' +
-          '<div class="alert-box alert-info">' + ui.icon('info') + '当前数据全部保存在浏览器本地（localStorage）。清理浏览器数据、更换浏览器或使用无痕模式会导致数据不可见，建议定期导出备份。</div>';
+          '<div class="alert-box alert-info">' + ui.icon('info') + '当前业务数据保存在 MySQL 数据库，通过服务端鉴权和多用户会话访问；建议定期在「数据备份」中导出 JSON 作为业务备份。</div>';
       } else {
         const rows = Store.data.logs.map((l) => ({ l, attrs: searchAttrs([l.time, l.user, l.action, l.detail], '') }));
         const columns = [
@@ -296,6 +300,20 @@
         'export-backup': exportBackup,
         'import-backup': importBackup,
         'reset-demo': resetDemo,
+        'import-legacy': () => ui.run(async () => {
+          const legacy = Store.legacyLocalData();
+          if (!legacy) { ui.toast('当前浏览器没有旧版 localStorage 数据', 'warn'); return; }
+          const ok = await ui.confirm({
+            title: '导入旧版浏览器数据',
+            message: '将把当前浏览器中数据库改造前的旧账套数据导入 MySQL，并<strong>覆盖当前全部账套与用户数据</strong>。导入成功后旧浏览器数据会清除，确定继续吗？',
+            confirmText: '导入旧版数据'
+          });
+          if (!ok) return;
+          Store.importAll(legacy);
+          Store.clearLegacyLocalData();
+          ui.toast('旧版浏览器数据已导入 MySQL', 'success');
+          refresh(true);
+        }),
         'export-users': () => ui.exportCSV('用户', ['姓名', '账号', '角色', '部门', '状态', '最近登录', '创建时间'], Store.meta.users.map((u) => [u.name, u.account, roleLabel(u.roleId), u.dept, u.status, u.lastLoginAt || '', u.createdAt])),
         'export-roles': () => ui.exportCSV('角色', ['角色名称', '说明', '模块权限', '用户数'], Store.meta.roles.map((r) => [r.name, r.desc, r.modules.indexOf('*') >= 0 ? '全部模块' : r.modules.map((m) => moduleNames[m] || m).join('、'), Store.meta.users.filter((u) => u.roleId === r.id).length])),
         'export-companies': () => ui.exportCSV('账套', ['公司名称', '账套ID', '创建时间', '数据概况'], Store.meta.companies.map((c) => [c.name, c.id, c.createdAt, companyCounts(c.id)])),

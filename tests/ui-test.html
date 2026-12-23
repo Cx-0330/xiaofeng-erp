@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>UITEST RUNNING</title>
   <script>
+    window.XF_USE_LOCAL_STORAGE = location.search.indexOf('remote=1') < 0;
     try {
       Object.keys(localStorage).filter(function (k) { return k.indexOf('xiaofeng_erp_') === 0; }).forEach(function (k) { localStorage.removeItem(k); });
     } catch (e) {}
@@ -17,6 +18,7 @@
   <div id="toast-root" class="toast-wrap"></div>
   <pre id="ui-test-output" style="margin:20px;white-space:pre-wrap;font:13px/1.6 Consolas,monospace;">UITEST RUNNING</pre>
   <script src="../js/core.js"></script>
+  <script src="../js/api.js"></script>
   <script src="../js/store.js"></script>
   <script src="../js/seed.js"></script>
   <script src="../js/charts.js"></script>

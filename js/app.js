@@ -57,10 +57,18 @@
   }
   function refreshNotifications() {
     const list = notificationsForUser();
+    Store.pruneNotificationReads(list.map((n) => n.id));
+    const unreadCount = list.filter((n) => !n.read).length;
     const menu = $('#notify-menu');
     if (menu) menu.innerHTML = notifyMenuHtml(list);
     const badge = $('#notify-badge');
-    if (badge) { badge.textContent = list.length > 99 ? '99+' : String(list.length); badge.hidden = !list.length; }
+    if (badge) { badge.textContent = unreadCount > 99 ? '99+' : String(unreadCount); badge.hidden = !unreadCount; }
+  }
+  function markNotificationsRead() {
+    const ids = notificationsForUser().map((n) => n.id);
+    Store.pruneNotificationReads(ids);
+    Store.markNotificationsRead(ids);
+    refreshNotifications();
   }
   function closeMenus(except) {
     document.querySelectorAll('.dropdown-menu.open').forEach((m) => { if (m !== except) m.classList.remove('open'); });
@@ -136,11 +144,12 @@
       (Store.can('settings') ? '<button class="menu-item" data-goto="settings">' + ui.icon('settings') + '<span>系统设置</span></button>' : '') +
       '<button class="menu-item" data-top="logout">' + ui.icon('logout') + '<span>退出登录</span></button>';
     const notifyList = notificationsForUser();
+    const unreadCount = notifyList.filter((n) => !n.read).length;
     return '<div class="app-shell" id="app-shell">' +
       '<aside class="sidebar" id="sidebar">' +
       '<div class="brand"><div class="brand-logo">' + ui.logo() + '</div><div class="brand-text"><div class="brand-name">晓枫</div><div class="brand-sub">XIAOFENG ERP</div></div><button class="icon-btn sidebar-close" data-top="close-menu" aria-label="关闭菜单">' + ui.icon('close') + '</button></div>' +
       '<nav class="nav" id="sidebar-nav">' + navHtml() + '</nav>' +
-      '<div class="sidebar-foot"><div><b>' + util.esc(Store.data.company.name) + '</b></div><div>晓枫 ERP v' + util.esc(XF.version) + ' · 本地演示版</div></div>' +
+      '<div class="sidebar-foot"><div><b>' + util.esc(Store.data.company.name) + '</b></div><div>晓枫 ERP v' + util.esc(XF.version) + ' · MySQL 数据库版</div></div>' +
       '</aside>' +
       '<div class="sidebar-overlay" id="sidebar-overlay"></div>' +
       '<main class="main">' +
@@ -149,7 +158,7 @@
       '<div class="topbar-company"><span class="topbar-label">当前账套</span><select class="select company-select" id="company-switch-select" aria-label="切换账套">' + companyOptions + '</select></div>' +
       '<div class="topbar-search"><span class="search-icon">' + ui.icon('search') + '</span><input type="search" id="global-search" placeholder="搜索客户、商品、订单、员工…（Enter）" autocomplete="off"><span class="search-kbd">Ctrl K</span></div>' +
       '<div class="topbar-right">' +
-      '<div class="dropdown"><button class="icon-btn" data-top="notify" aria-label="待办提醒">' + ui.icon('bell') + '<span class="notify-badge" id="notify-badge"' + (notifyList.length ? '' : ' hidden') + '>' + (notifyList.length > 99 ? '99+' : notifyList.length) + '</span></button><div class="dropdown-menu notify-menu" id="notify-menu">' + notifyMenuHtml(notifyList) + '</div></div>' +
+      '<div class="dropdown"><button class="icon-btn" data-top="notify" aria-label="待办提醒">' + ui.icon('bell') + '<span class="notify-badge" id="notify-badge"' + (unreadCount ? '' : ' hidden') + '>' + (unreadCount > 99 ? '99+' : unreadCount) + '</span></button><div class="dropdown-menu notify-menu" id="notify-menu">' + notifyMenuHtml(notifyList) + '</div></div>' +
       '<div class="dropdown"><button class="user-btn" data-top="user" aria-label="用户菜单"><span class="avatar">' + util.esc(util.initials(user ? user.name : '?')) + '</span><span class="user-meta"><b>' + util.esc(user ? user.name : '') + '</b><small>' + util.esc(role ? role.name : '') + '</small></span>' + ui.icon('chevronDown') + '</button><div class="dropdown-menu user-menu" id="user-menu">' + userMenu + '</div></div>' +
       '</div>' +
       '</header>' +
@@ -197,9 +206,11 @@
     const remembered = XF.storage.get(REMEMBER_KEY, '');
     const initialAccount = remembered || 'admin';
     const initialPassword = remembered ? '' : '123456';
-    const employeeAccounts = (Store.meta.users || []).filter((u) => {
+    const users = Store.meta && Array.isArray(Store.meta.users) ? Store.meta.users : [];
+    const employees = Store.data && Array.isArray(Store.data.employees) ? Store.data.employees : [];
+    const employeeAccounts = users.filter((u) => {
       if (!u.employeeId || u.status !== '启用') return false;
-      const emp = Store.data && Store.data.employees ? Store.data.employees.find((e) => e.id === u.employeeId) : null;
+      const emp = employees.find((e) => e.id === u.employeeId) || null;
       return !emp || emp.status !== '离职';
     }).length;
     const employeeCountText = employeeAccounts ? '当前已有 ' + employeeAccounts + ' 个员工账号可登录；' : '';
@@ -222,7 +233,7 @@
       '<button class="btn btn-primary login-submit" type="submit">' + ui.icon('arrowRight') + '<span class="login-submit-label">登录系统</span></button></form>' +
       '<div class="login-employee-hint"><span class="login-employee-icon">' + ui.icon('user') + '</span><div><b>员工账号可自助登录</b><span>' + util.esc(employeeCountText) + '新员工在「人事工资 → 员工档案」中添加时自动开通。</span></div></div>' +
       '<div class="login-demos"><div class="login-demos-title">演示账号 <span>密码均为 123456</span></div><div class="demo-grid">' + demos.map((d) => '<button type="button" class="demo-chip" data-demo-account="' + d.account + '" data-demo-password="123456"><b>' + util.esc(d.name) + '</b><span>' + util.esc(d.role) + '</span></button>').join('') + '</div></div>' +
-      '<div class="login-note">' + ui.icon('lock') + '<span>本地演示环境 · 数据保存在当前浏览器 · 不上传服务器</span></div>' +
+      '<div class="login-note">' + ui.icon('lock') + '<span>MySQL 数据库存储 · 服务端会话鉴权 · 密码哈希保存</span></div>' +
       '</div></section></div>';
   }
   function openForgotPasswordHelp() {
@@ -294,11 +305,15 @@
       onSubmit(v) {
         const old = String(v.oldPassword || '');
         const next = String(v.newPassword || '');
-        if (old !== me.password) throw new Error('当前密码不正确');
         if (next.length < 6) throw new Error('新密码至少 6 位');
         if (next !== String(v.confirmPassword || '')) throw new Error('两次输入的新密码不一致');
         if (next === old) throw new Error('新密码不能与当前密码相同');
-        me.password = next;
+        if (Store.remoteMode) {
+          XF.api.changePassword(old, next);
+        } else {
+          if (old !== me.password) throw new Error('当前密码不正确');
+          me.password = next;
+        }
         Store.log('修改密码', me.name + ' · ' + me.account);
         Store.save();
         ui.toast('密码已修改，请使用新密码登录', 'success');
@@ -333,7 +348,10 @@
           e.preventDefault(); e.stopPropagation();
           const menu = topBtn.parentElement.querySelector('.dropdown-menu');
           const open = menu.classList.contains('open');
-          closeMenus(); if (!open) menu.classList.add('open');
+          closeMenus(); if (!open) {
+            menu.classList.add('open');
+            if (act === 'notify') markNotificationsRead();
+          }
           return;
         }
         if (act === 'menu') { e.preventDefault(); const s = $('#sidebar'); if (s) s.classList.add('open'); const o = $('#sidebar-overlay'); if (o) o.classList.add('show'); return; }
@@ -396,10 +414,22 @@
     try { Store.login(account, '123456'); } catch (e) { /* ignore */ }
   }
   function init() {
-    Store.init();
+    const localStore = window.XF_USE_LOCAL_STORAGE === true;
+    let bootError = null;
+    try {
+      if (localStore) {
+        Store.remoteMode = false;
+        Store.init();
+      } else {
+        Store.initRemote();
+      }
+    } catch (e) {
+      bootError = e;
+      console.error('ERP 初始化失败', e);
+    }
     loginIfRequested();
     bindGlobalEvents();
-    bindStorageSync();
+    if (localStore) bindStorageSync();
     if (currentUser()) {
       if (!moduleById(String(location.hash || '').replace(/^#\/?/, '').split('/')[0])) {
         if (!location.hash) history.replaceState(null, '', location.pathname + location.search + '#/dashboard');
@@ -408,6 +438,7 @@
       renderShell();
     } else {
       renderLogin();
+      if (bootError) ui.toast('无法连接数据库服务：' + (bootError.message || '请确认后端已启动'), 'error');
     }
   }
 

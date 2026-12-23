@@ -47,7 +47,7 @@
         ui.toast(existing ? '考勤记录已更新' : '考勤记录已保存', 'success');
         refresh();
       },
-      extraHtml: '<div class="report-note">保存后员工端「我的考勤」会立即看到最新记录；同源浏览器标签页会自动同步。</div>'
+      extraHtml: '<div class="report-note">保存后数据会立即写入 MySQL 数据库；员工端刷新页面即可看到最新记录。</div>'
     });
   }
 
@@ -72,7 +72,7 @@
       const myRecords = emp ? recordsFor(state.month, emp.id) : [];
       const requiredEmployees = Store.employeesRequiringAttendance();
       const isSelf = state.tab === 'mine';
-      const tabActions = '<span class="tag tag-green" title="保存后即时刷新，同源标签页自动同步">实时同步</span>' + (state.tab === 'manage' ? '<button class="btn btn-primary" data-act="new-attendance">' + ui.icon('plus') + '登记考勤</button>' : '');
+      const tabActions = '<span class="tag tag-green" title="保存后立即写入 MySQL 数据库">服务端保存</span>' + (state.tab === 'manage' ? '<button class="btn btn-primary" data-act="new-attendance">' + ui.icon('plus') + '登记考勤</button>' : '');
       const desc = isSelf
         ? (emp ? '当前员工：' + emp.name + ' · ' + (emp.dept || '') + ' / ' + (emp.position || '') + ' · 当前岗位需考勤；本人只能查看自己的记录，数据保存后即时刷新。' : '当前账号未关联员工档案。')
         : '当前岗位：' + (pos ? pos.name : (Store.currentRole() ? Store.currentRole().name : '管理员')) + ' · 可维护所有需考勤员工的考勤记录，保存后立即生效并实时刷新。';

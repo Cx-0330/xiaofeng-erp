@@ -1,7 +1,16 @@
+# Java 构建输出
+out/
+*.class
+
+# IDE
+.idea/
+*.iml
+
+# 本地数据库配置（不要提交真实密码）
+db.properties
+
 # 本地浏览器测试临时目录
 tests/chrome-profile-*/
-
-# 测试输出
 tests/*-dom.html
 tests/*.log
 tests/debug-*

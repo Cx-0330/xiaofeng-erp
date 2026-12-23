@@ -1,0 +1,8 @@
+# 晓枫 ERP · 本地 MySQL 连接配置示例
+# 复制为 db.properties 后填写自己的数据库账号和密码。
+# db.properties 已被 .gitignore 忽略，不要提交真实密码。
+# 也可以通过环境变量 ERP_DB_URL / ERP_DB_USER / ERP_DB_PASSWORD 覆盖。
+
+jdbc.url=jdbc:mysql://127.0.0.1:3306/xiaofeng_erp?useSSL=false&serverTimezone=Asia/Shanghai&characterEncoding=utf8&allowPublicKeyRetrieval=true
+jdbc.user=xf_erp
+jdbc.password=change_me

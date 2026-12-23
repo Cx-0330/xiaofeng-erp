@@ -196,6 +196,11 @@
     setTimeout(() => { el.classList.remove('show'); setTimeout(() => el.remove(), 250); }, 3200);
   }
 
+  function lengthAttrs(field) {
+    return (field.minlength != null ? ' minlength="' + Number(field.minlength) + '"' : '') +
+      (field.maxlength != null ? ' maxlength="' + Number(field.maxlength) + '"' : '');
+  }
+
   function fieldHtml(field, value, formId) {
     const id = formId + '_' + field.name;
     const type = field.type || 'text';
@@ -221,12 +226,12 @@
         return '<option value="' + util.esc(v) + '"' + (String(value == null ? '' : value) === String(v) ? ' selected' : '') + '>' + util.esc(l) + '</option>';
       }).join('') + '</select>';
     } else if (type === 'textarea') {
-      input = '<textarea class="textarea" id="' + id + '" name="' + field.name + '" rows="' + (field.rows || 3) + '" placeholder="' + util.esc(field.placeholder || '') + '"' + (field.required ? ' required' : '') + disabled + '>' + util.esc(value == null ? '' : value) + '</textarea>';
+      input = '<textarea class="textarea" id="' + id + '" name="' + field.name + '" rows="' + (field.rows || 3) + '" placeholder="' + util.esc(field.placeholder || '') + '"' + lengthAttrs(field) + (field.required ? ' required' : '') + disabled + '>' + util.esc(value == null ? '' : value) + '</textarea>';
     } else {
       const listId = id + '_list';
       const hasList = Array.isArray(field.datalist) && field.datalist.length > 0;
       const listAttr = hasList ? ' list="' + listId + '"' : '';
-      const attrs = (type === 'number' ? ' step="' + (field.step || 'any') + '"' + (field.min != null ? ' min="' + field.min + '"' : '') + (field.max != null ? ' max="' + field.max + '"' : '') : '') + (field.placeholder ? ' placeholder="' + util.esc(field.placeholder) + '"' : '');
+      const attrs = (type === 'number' ? ' step="' + (field.step || 'any') + '"' + (field.min != null ? ' min="' + field.min + '"' : '') + (field.max != null ? ' max="' + field.max + '"' : '') : '') + (field.placeholder ? ' placeholder="' + util.esc(field.placeholder) + '"' : '') + lengthAttrs(field) + (field.pattern ? ' pattern="' + util.esc(field.pattern) + '"' : '') + (field.inputmode ? ' inputmode="' + util.esc(field.inputmode) + '"' : '') + (field.title ? ' title="' + util.esc(field.title) + '"' : '') + (field.autocomplete ? ' autocomplete="' + util.esc(field.autocomplete) + '"' : '');
       input = '<input class="input" type="' + type + '" id="' + id + '" name="' + field.name + '" value="' + util.esc(value == null ? '' : value) + '"' + attrs + listAttr + (field.required ? ' required' : '') + disabled + '>';
       if (hasList) input += '<datalist id="' + listId + '">' + field.datalist.map((v) => '<option value="' + util.esc(v) + '"></option>').join('') + '</datalist>';
     }

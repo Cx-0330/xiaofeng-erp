@@ -14,6 +14,9 @@
   function positionsSorted(list) {
     return (list || []).slice().sort((a, b) => (a.order || 0) - (b.order || 0) || String(a.name).localeCompare(String(b.name), 'zh-CN'));
   }
+  function employeesSorted(list) {
+    return (list || []).slice().sort((a, b) => util.compareEmployeeCode(a.code, b.code));
+  }
   function positionsOfDepartment(deptId) {
     return positionsSorted((Store.data.positions || []).filter((p) => p.departmentId === deptId));
   }
@@ -74,8 +77,8 @@
       { name: 'name', label: '姓名', type: 'text', required: true },
       { name: 'departmentId', label: '部门', type: 'select', required: true, options: deptOptions, span: 'full' },
       { name: 'positionId', label: '职位', type: 'select', required: true, options: [{ value: '', label: '请选择职位' }].concat(positionsOfDepartment(currentDeptId).map((p) => ({ value: p.id, label: p.name + (p.attendanceRequired === false ? '（免考勤）' : '') }))), help: '职位随部门联动，来源为「组织架构」中维护的岗位', span: 'full' },
-      { name: 'phone', label: '手机', type: 'text' },
-      { name: 'email', label: '邮箱', type: 'text' },
+      { name: 'phone', label: '手机', type: 'tel', minlength: XF.CONTACT_RULES.phoneLength, maxlength: XF.CONTACT_RULES.phoneLength, pattern: XF.CONTACT_RULES.phonePattern, inputmode: 'numeric', title: '请输入 11 位中国大陆手机号', help: '选填；请输入 11 位中国大陆手机号，例如 13800138000' },
+      { name: 'email', label: '邮箱', type: 'email', minlength: XF.CONTACT_RULES.emailMinLength, maxlength: XF.CONTACT_RULES.emailMaxLength, pattern: XF.CONTACT_RULES.emailPattern, inputmode: 'email', title: '请输入有效的邮箱地址', help: '选填；最多 100 个字符，例如 name@example.com' },
       { name: 'hireDate', label: '入职日期', type: 'date', required: true },
       { name: 'baseSalary', label: '基本工资', type: 'number', required: true, min: 0, step: 0.01 },
       { name: 'allowance', label: '津贴', type: 'number', min: 0, step: 0.01 },
@@ -145,6 +148,10 @@
         if (!dept) throw new Error('请选择部门');
         const pos = Store.data.positions.find((p) => p.id === v.positionId && p.departmentId === dept.id);
         if (!pos) throw new Error('请选择该部门下的职位');
+        const phone = String(v.phone || '').trim();
+        const email = String(v.email || '').trim();
+        if (phone && !util.isMobile(phone)) throw new Error('手机号格式不正确，请输入 11 位中国大陆手机号');
+        if (email && !util.isEmail(email)) throw new Error('邮箱格式不正确，请输入有效邮箱（最多 ' + XF.CONTACT_RULES.emailMaxLength + ' 个字符）');
         const me = Store.currentUser();
         const beforeUser = existing ? Store.userForEmployee(existing) : null;
         const wantsLogin = !!v.loginEnabled && v.status !== '离职';
@@ -167,7 +174,7 @@
         const org = { departmentId: dept.id, positionId: pos.id, dept: dept.name, position: pos.name, level: pos.level || '' };
         const emp = existing || { id: util.uid('emp'), createdAt: util.nowStr() };
         Object.assign(emp, {
-          code: v.code.trim(), name: v.name.trim(), phone: v.phone, email: v.email, hireDate: v.hireDate,
+          code: v.code.trim(), name: v.name.trim(), phone: phone, email: email, hireDate: v.hireDate,
           baseSalary: v.baseSalary, allowance: v.allowance || 0, status: v.status, note: v.note
         }, org);
         let user = null;
@@ -362,7 +369,7 @@
 
       let content = '';
       if (state.tab === 'employees') {
-        const rows = d.employees.map((e) => {
+        const rows = employeesSorted(d.employees).map((e) => {
           const u = Store.userForEmployee(e);
           return { e, u, attrs: searchAttrs([e.code, e.name, e.dept, e.position, e.level, e.phone, e.status, u ? u.account + ' ' + (u.status === '启用' ? '已开通' : '已停用') : '未开通'], e.status) };
         });
@@ -505,17 +512,16 @@
           const me = Store.currentUser();
           if (linked && me && linked.id === me.id) throw new Error('不能删除当前登录账号关联的员工');
           if (Store.inUse('employee', e.id)) throw new Error('该员工已有考勤或工资记录，不能删除；可将状态改为「离职」');
-          const ok = await ui.confirm({ title: '删除员工', message: '确定删除员工 ' + util.esc(e.name) + ' 吗？' + (linked ? '<br><span class="text-red">其登录账号 ' + util.esc(linked.account) + ' 将被停用。</span>' : ''), confirmText: '删除', danger: true });
+          const ok = await ui.confirm({ title: '删除员工', message: '确定删除员工 ' + util.esc(e.name) + ' 吗？' + (linked ? '<br><span class="text-red">其登录账号 ' + util.esc(linked.account) + ' 将一并删除。</span>' : ''), confirmText: '删除', danger: true });
           if (!ok) return;
           if (linked) {
-            linked.status = '停用';
-            linked.employeeId = '';
-            Store.log('停用员工登录', e.name + ' · ' + linked.account);
+            Store.meta.users = Store.meta.users.filter((u) => u.id !== linked.id);
+            Store.log('删除员工登录账号', e.name + ' · ' + linked.account);
           }
           Store.data.employees = Store.data.employees.filter((x) => x.id !== e.id);
           Store.log('删除员工', e.name);
           Store.save();
-          ui.toast(linked ? '员工已删除，登录账号已停用' : '员工已删除', 'success');
+          ui.toast(linked ? '员工及登录账号已删除' : '员工已删除', 'success');
           refresh();
         }),
         'query-payroll': () => { const m = root.querySelector('#payroll-month'); if (m && m.value) { state.payrollMonth = m.value; refresh(); } },
@@ -533,7 +539,7 @@
           if (!ok) return;
           Store.payPayroll(p.id); ui.toast('工资已发放', 'success'); refresh();
         }),
-        'export-employees': () => ui.exportCSV('员工档案', ['工号', '姓名', '部门', '职位', '职级', '手机', '邮箱', '入职日期', '基本工资', '津贴', '状态', '登录账号', '登录状态', '系统角色', '备注'], d.employees.map((e) => {
+        'export-employees': () => ui.exportCSV('员工档案', ['工号', '姓名', '部门', '职位', '职级', '手机', '邮箱', '入职日期', '基本工资', '津贴', '状态', '登录账号', '登录状态', '系统角色', '备注'], employeesSorted(d.employees).map((e) => {
           const u = Store.userForEmployee(e);
           return [e.code, e.name, e.dept, e.position, e.level, e.phone, e.email, e.hireDate, e.baseSalary, e.allowance, e.status, u ? u.account : '', u ? (u.status === '启用' ? '已开通' : '已停用') : '未开通', u ? Store.roleName(u.roleId) : '', e.note];
         })),
